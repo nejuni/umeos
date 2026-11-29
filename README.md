@@ -8,7 +8,8 @@ Native Kotlin + Jetpack Compose client for a Memos server. The app targets Andro
 - Store the server URL and PAT in AndroidX encrypted preferences.
 - List, create, and edit memos using the documented Memos REST API.
 - Edit/preview switch with Markdown rendering, shell code highlighting, and copyable code blocks.
-- Formatting toolbar for headings, code blocks, lists, tasks, bold, italic, strike-through, inline code, links, images, quotes, tables, horizontal rules, indent, and outdent.
+- Formatting toolbar starts with heading-anchor links, code blocks, headings, numbered lists, horizontal rules, and quotes, followed by the remaining Markdown tools.
+- Tap in the editor to move the caret to an existing line; tapping below the final line creates a new line only when no existing line lies below the caret.
 - Continue list/task/quote markers when pressing Enter.
 - Save with the on-screen button or Ctrl+S; new notes open directly into the keyboard editor.
 - Start in local-only mode or connect to a Memos server. Online saves under 9 KiB go directly to Memos; offline saves remain in app-private storage until you tap Refresh.
@@ -17,6 +18,8 @@ Native Kotlin + Jetpack Compose client for a Memos server. The app targets Andro
 - Search notes on the server with CEL content/tag filters alongside locally saved notes. Search opens from the Refresh row; swipe a note left and confirm before deleting.
 - Keep notes of 9 KiB or larger on-device permanently; they are never sent to the Memos API.
 - Jump to a heading from the editor/preview heading picker.
+- Tap the umeos title to open a Gruvbox calendar and tag sidebar. Created dates are highlighted from memo creation timestamps (cached in app-private storage); tapping a date filters notes by creation date. Tags and their counts come from the Memos API.
+- Show attachment names and types without downloading their contents. Tapping an image, video, or audio downloads it on demand and opens a compatible viewer/player; tapping other files opens Android's share chooser.
 - Build arm64, armeabi-v7a, and universal APKs with the GitHub Actions workflow.
 
 The attached markdown editor's folder picker and local Markdown file manager are intentionally not included: the editor is adapted for editing notes. Image syntax is preserved in Markdown; images are not currently rendered inline in preview.
@@ -93,6 +96,6 @@ The debug APK is written under `app/build/outputs/apk/`. On Windows use `gradlew
 - Physical device: use an HTTPS URL, or a reachable LAN URL with the Memos server listening on the LAN.
 - Create a PAT in Memos, enter it in the app, and tap **Verify and connect**.
 
-The original 14 Memos API specification Markdown files are included for reference.
+The Memos API specification Markdown files and the supplied API-change, attachment, and tags guides are included under `docs/` for reference.
 ---
 > Code is GPLv3. Icons and branding are not; see TRADEMARK.md

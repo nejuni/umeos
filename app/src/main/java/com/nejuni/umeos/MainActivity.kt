@@ -3,6 +3,9 @@ package com.nejuni.umeos
 import android.os.Bundle
 import android.net.Uri
 import android.widget.Toast
+import android.content.ClipData
+import android.content.Intent
+import androidx.core.content.FileProvider
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -50,6 +53,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -70,6 +75,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.File
 import java.io.IOException
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.YearMonth
+import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
@@ -87,10 +97,18 @@ class MainActivity : ComponentActivity() {
 @Serializable data class Memo(
     val name: String = "", val content: String = "", val snippet: String = "",
     val visibility: String = "PRIVATE", val state: String = "NORMAL", val createTime: String = "",
+    val updateTime: String = "", val tags: List<String> = emptyList(),
+    val attachments: List<Attachment> = emptyList(), val parent: String = "",
     @Transient val offlineId: String? = null,
     @Transient val offlineOnly: Boolean = false,
     @Transient val neverSync: Boolean = false
 )
+@Serializable data class Attachment(
+    val name: String = "", val filename: String = "attachment", val type: String = "application/octet-stream",
+    val externalLink: String = "", val size: Long = 0L
+)
+@Serializable data class AttachmentList(val attachments: List<Attachment> = emptyList(), val nextPageToken: String = "")
+@Serializable data class UserStats(val tagCounts: Map<String, Int> = emptyMap())
 @Serializable data class MemoList(val memos: List<Memo> = emptyList(), val nextPageToken: String = "")
 @Serializable data class ApiError(val code: Int = 0, val message: String = "Request failed")
 private const val MAX_REMOTE_NOTE_BYTES = 9 * 1024
@@ -106,7 +124,12 @@ private fun isServerOfflineFailure(error: Throwable): Boolean {
     val content: String,
     val targetName: String? = null,
     val savedAt: String,
-    val neverSync: Boolean = false
+    val neverSync: Boolean = false,
+    val createdAt: String = ""
+)
+@Serializable private data class StoredFeatureIndex(
+    val createdAtByMemo: Map<String, String> = emptyMap(),
+    val tagCounts: Map<String, Int> = emptyMap()
 )
 @Serializable private data class OfflineExportIndex(
     val id: String,
@@ -134,10 +157,13 @@ private class OfflineMemoStore(context: android.content.Context) {
 
     suspend fun find(id: String): OfflineMemoRecord? = all().firstOrNull { it.id == id }
 
-    suspend fun put(content: String, targetName: String?, id: String? = null, neverSync: Boolean = false): OfflineMemoRecord = withContext(Dispatchers.IO) {
+    suspend fun put(content: String, targetName: String?, id: String? = null, neverSync: Boolean = false, createdAt: String = ""): OfflineMemoRecord = withContext(Dispatchers.IO) {
         if (!directory.exists() && !directory.mkdirs()) error("Cannot create private offline notes folder")
         val permanentLocal = neverSync || content.toByteArray(Charsets.UTF_8).size >= MAX_REMOTE_NOTE_BYTES
-        val record = OfflineMemoRecord(id ?: UUID.randomUUID().toString(), content, targetName, System.currentTimeMillis().toString(), permanentLocal)
+        val recordId = id ?: UUID.randomUUID().toString()
+        val previous = runCatching { json.decodeFromString<OfflineMemoRecord>(File(directory, "$recordId.json").readText()) }.getOrNull()
+        val record = OfflineMemoRecord(recordId, content, targetName, System.currentTimeMillis().toString(), permanentLocal,
+            createdAt.ifBlank { previous?.createdAt?.takeIf(String::isNotBlank) ?: Instant.now().toString() })
         val file = File(directory, "${record.id}.json")
         val temp = File(directory, "${record.id}.tmp")
         temp.writeText(json.encodeToString(record))
@@ -174,11 +200,35 @@ private class OfflineMemoStore(context: android.content.Context) {
     }
 }
 
+private class PrivateFeatureIndex(context: android.content.Context) {
+    private val file = File(context.filesDir, "memo_features.json")
+    fun read(): PrivateFeatureIndexData = runCatching {
+        val stored = json.decodeFromString<StoredFeatureIndex>(file.readText())
+        PrivateFeatureIndexData(stored.createdAtByMemo, stored.tagCounts)
+    }.getOrDefault(PrivateFeatureIndexData())
+
+    suspend fun save(memos: List<Memo>, tags: Map<String, Int>? = null) = withContext(Dispatchers.IO) {
+        val prior = read()
+        val times = memos.asSequence().filter { !it.offlineOnly && it.name.isNotBlank() && it.createTime.isNotBlank() }
+            .associate { it.name to it.createTime }
+        val value = StoredFeatureIndex(times, tags ?: prior.tagCounts)
+        if (!file.parentFile!!.exists()) file.parentFile!!.mkdirs()
+        val temp = File(file.parentFile, "${file.name}.tmp")
+        temp.writeText(json.encodeToString(value))
+        if (!temp.renameTo(file)) { temp.copyTo(file, overwrite = true); temp.delete() }
+    }
+}
+
+private data class PrivateFeatureIndexData(
+    val createdAtByMemo: Map<String, String> = emptyMap(),
+    val tagCounts: Map<String, Int> = emptyMap()
+)
+
 private fun OfflineMemoRecord.toMemo() = Memo(
     name = targetName ?: "offline/$id",
     content = content,
     snippet = content.lineSequence().firstOrNull { it.isNotBlank() }?.take(240).orEmpty(),
-    createTime = if (neverSync) "Local only · 9 KiB or larger" else "Saved on this device · waiting to sync",
+    createTime = createdAt,
     offlineId = id,
     offlineOnly = true,
     neverSync = neverSync
@@ -194,6 +244,14 @@ private fun mergeMemos(remote: List<Memo>, pending: List<OfflineMemoRecord>): Li
     return (local + server).distinctBy { memo ->
         if (memo.offlineOnly) "offline:${memo.offlineId ?: memo.name}" else "server:${memo.name}"
     }
+}
+
+private fun memoCreationDate(memo: Memo, cached: Map<String, String> = emptyMap()): LocalDate? {
+    val raw = if (memo.offlineOnly) memo.createTime else cached[memo.name] ?: memo.createTime
+    if (raw.isBlank()) return null
+    return runCatching { Instant.parse(raw).atZone(ZoneId.systemDefault()).toLocalDate() }.getOrNull()
+        ?: runCatching { LocalDateTime.parse(raw).toLocalDate() }.getOrNull()
+        ?: runCatching { LocalDate.parse(raw.take(10)) }.getOrNull()
 }
 
 private class SecureSettings(context: android.content.Context) {
@@ -229,7 +287,26 @@ private class MemosApi(private val base: String, private val pat: String) {
     }
     suspend fun verify() = withContext(Dispatchers.IO) { json.decodeFromString<UserEnvelope>(request("/api/auth/me")).user }
     suspend fun list(): List<Memo> = withContext(Dispatchers.IO) {
-        json.decodeFromString<MemoList>(request("/api/memos?pageSize=50&orderBy=create_time%20desc&state=NORMAL")).memos
+        val results = linkedMapOf<String, Memo>()
+        val seen = mutableSetOf<String>()
+        var token: String? = null
+        do {
+            val url = base.trimEnd('/').plus("/api/memos").toHttpUrl().newBuilder()
+                .addQueryParameter("pageSize", "1000")
+                .addQueryParameter("orderBy", "create_time desc")
+                .addQueryParameter("state", "NORMAL")
+                .addQueryParameter("filter", "parent == null")
+            token?.let { url.addQueryParameter("pageToken", it) }
+            val page = json.decodeFromString<MemoList>(request(url.build().toString()))
+            page.memos.forEach { results[it.name] = it }
+            token = page.nextPageToken.takeIf { it.isNotBlank() && seen.add(it) }
+        } while (token != null)
+        results.values.toList()
+    }
+    suspend fun tagCounts(username: String): Map<String, Int> = withContext(Dispatchers.IO) {
+        val url = (base.trimEnd('/') + "/api/users/${username}:getStats").toHttpUrl().newBuilder()
+            .addQueryParameter("filter", "parent == null").build()
+        json.decodeFromString<UserStats>(request(url.toString())).tagCounts
     }
     suspend fun search(query: String): List<Memo> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
@@ -238,7 +315,8 @@ private class MemosApi(private val base: String, private val pat: String) {
         val value = tag ?: trimmed
         val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
             .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
-        val filter = if (tag != null) "\"$escaped\" in tags" else "content.contains(\"$escaped\")"
+        val predicate = if (tag != null) "\"$escaped\" in tags" else "content.contains(\"$escaped\")"
+        val filter = "($predicate) && parent == null"
         require(filter.toByteArray(Charsets.UTF_8).size <= 8 * 1024) { "Search query is too long." }
 
         val results = linkedMapOf<String, Memo>()
@@ -255,6 +333,39 @@ private class MemosApi(private val base: String, private val pat: String) {
             pageToken = page.nextPageToken.takeIf { it.isNotBlank() && seenTokens.add(it) }
         } while (pageToken != null)
         results.values.toList()
+    }
+    suspend fun attachments(memoName: String): List<Attachment> = withContext(Dispatchers.IO) {
+        val results = mutableListOf<Attachment>()
+        val seen = mutableSetOf<String>()
+        var token: String? = null
+        do {
+            val url = (base.trimEnd('/') + "/api/$memoName/attachments").toHttpUrl().newBuilder().addQueryParameter("pageSize", "100")
+            token?.let { url.addQueryParameter("pageToken", it) }
+            val page = json.decodeFromString<AttachmentList>(request(url.build().toString()))
+            results += page.attachments
+            token = page.nextPageToken.takeIf { it.isNotBlank() && seen.add(it) }
+        } while (token != null)
+        results
+    }
+    suspend fun downloadAttachment(attachment: Attachment, outputDir: File): File = withContext(Dispatchers.IO) {
+        if (!outputDir.exists() && !outputDir.mkdirs()) error("Cannot create attachment cache")
+        val safeName = attachment.filename.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "attachment" }
+        val uid = attachment.name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { UUID.randomUUID().toString() }
+        val output = File(outputDir, "${uid}_$safeName")
+        val url = attachment.externalLink.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+            ?: (base.trimEnd('/') + "/file/attachments/$uid")
+        val request = Request.Builder().url(url).apply {
+            if (attachment.externalLink.isBlank()) header("Authorization", "Bearer $pat")
+        }.build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) error("Attachment download failed (HTTP ${response.code})")
+            val body = response.body ?: error("Attachment response was empty")
+            val temp = File(outputDir, "${output.name}.tmp")
+            body.byteStream().use { input -> temp.outputStream().use { out -> input.copyTo(out) } }
+            if (!temp.renameTo(output)) { temp.copyTo(output, overwrite = true); temp.delete() }
+        }
+        output
     }
     suspend fun create(content: String, memoId: String? = null) = withContext(Dispatchers.IO) {
         val path = "/api/memos" + (memoId?.let { "?memoId=$it" } ?: "")
@@ -296,6 +407,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     val context = LocalContext.current
     val settings = remember { SecureSettings(context) }
     val offlineStore = remember { OfflineMemoStore(context) }
+    val featureIndex = remember { PrivateFeatureIndex(context) }
+    val cachedFeatureIndex = remember { featureIndex.read() }
     val saved = remember { settings.read() }
     val hasSavedConfig = saved.first.isNotBlank() && saved.second.isNotBlank()
     var localMode by remember { mutableStateOf(settings.isLocalMode()) }
@@ -304,6 +417,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     var rememberedPat by remember { mutableStateOf(saved.second) }
     var user by remember { mutableStateOf<User?>(null) }
     var memos by remember { mutableStateOf<List<Memo>>(emptyList()) }
+    var createdAtByMemo by remember { mutableStateOf(cachedFeatureIndex.createdAtByMemo) }
+    var tagCounts by remember { mutableStateOf(cachedFeatureIndex.tagCounts) }
     var searchQuery by remember { mutableStateOf("") }
     var onlineSearchResults by remember { mutableStateOf<List<Memo>?>(null) }
     var onlineSearchBusy by remember { mutableStateOf(false) }
@@ -352,8 +467,13 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
         } else if (hasSavedConfig && !localMode) {
             try {
                 val api = MemosApi(saved.first, saved.second)
-                user = api.verify()
-                memos = mergeMemos(api.list(), offlineStore.all())
+                val verified = api.verify()
+                user = verified
+                val remote = api.list()
+                memos = mergeMemos(remote, offlineStore.all())
+                createdAtByMemo = remote.filter { it.name.isNotBlank() && it.createTime.isNotBlank() }.associate { it.name to it.createTime }
+                tagCounts = runCatching { api.tagCounts(verified.username) }.getOrDefault(tagCounts)
+                featureIndex.save(remote, tagCounts)
                 offlineMode = false
                 settings.setDeferNetworkUntilRefresh(false)
             } catch (e: Exception) {
@@ -432,7 +552,11 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                         user = verified
                         settings.setLocalMode(false)
                         localMode = false
-                        memos = mergeMemos(api.list(), offlineStore.all())
+                        val remote = api.list()
+                        memos = mergeMemos(remote, offlineStore.all())
+                        createdAtByMemo = remote.filter { it.name.isNotBlank() && it.createTime.isNotBlank() }.associate { it.name to it.createTime }
+                        tagCounts = runCatching { api.tagCounts(verified.username) }.getOrDefault(tagCounts)
+                        featureIndex.save(remote, tagCounts)
                         offlineMode = false
                     }
                 }
@@ -444,6 +568,26 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                 onToggle = { editing = !editing },
                 busy = busy,
                 error = error,
+                attachments = selected?.attachments.orEmpty(),
+                onAttachmentClick = { attachment ->
+                    run {
+                        val file = MemosApi(base, pat).downloadAttachment(attachment, File(context.cacheDir, "attachments"))
+                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                        val kind = attachment.type.lowercase()
+                        val isMedia = kind.startsWith("image/") || kind.startsWith("video/") || kind.startsWith("audio/")
+                        val intent = if (isMedia) Intent(Intent.ACTION_VIEW).setDataAndType(uri, kind)
+                            else Intent(Intent.ACTION_SEND).setType("*/*").putExtra(Intent.EXTRA_STREAM, uri)
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        intent.clipData = ClipData.newUri(context.contentResolver, attachment.filename, uri)
+                        val title = when {
+                            kind.startsWith("image/") -> "View image"
+                            kind.startsWith("video/") -> "Play video"
+                            kind.startsWith("audio/") -> "Play audio"
+                            else -> "Share file"
+                        }
+                        context.startActivity(Intent.createChooser(intent, title))
+                    }
+                },
                 onBack = { selected = null; error = "" },
                 onSave = {
                     run {
@@ -454,7 +598,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                         val neverSync = existingPending?.neverSync == true || current?.neverSync == true ||
                             draft.text.toByteArray(Charsets.UTF_8).size >= MAX_REMOTE_NOTE_BYTES
                         if (localMode || offlineMode) {
-                            offlineStore.put(draft.text, targetName, current?.offlineId, neverSync = neverSync)
+                            offlineStore.put(draft.text, targetName, current?.offlineId, neverSync = neverSync,
+                                createdAt = existingPending?.createdAt ?: current?.createTime.orEmpty())
                             memos = mergeMemos(memos, offlineStore.all())
                             selected = null
                             error = when {
@@ -463,18 +608,22 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                     else -> "Saved locally. Tap Refresh when the server is online to sync notes up to 9 KiB."
                             }
                         } else if (neverSync) {
-                            offlineStore.put(draft.text, targetName, current?.offlineId, neverSync = true)
+                            offlineStore.put(draft.text, targetName, current?.offlineId, neverSync = true,
+                                createdAt = existingPending?.createdAt ?: current?.createTime.orEmpty())
                             memos = mergeMemos(memos, offlineStore.all())
                             selected = null
                             error = "Saved locally. This note is 9 KiB or larger and will never be sent to the server."
                         } else {
                             val api = MemosApi(base, pat)
                             val localId = current?.offlineId ?: if (targetName == null) offlineStore.put(draft.text, null).id else null
-                            val staged = offlineStore.put(draft.text, targetName, localId)
+                            val staged = offlineStore.put(draft.text, targetName, localId,
+                                createdAt = existingPending?.createdAt ?: current?.createTime.orEmpty())
                             var saveFailure: Exception? = null
+                            var serverCreateTime = ""
                             try {
-                                if (targetName == null) api.create(draft.text, localId)
-                                else api.update(Memo(name = targetName, visibility = current?.visibility ?: "PRIVATE"), draft.text)
+                                val response = if (targetName == null) api.create(draft.text, localId)
+                                    else api.update(Memo(name = targetName, visibility = current?.visibility ?: "PRIVATE"), draft.text)
+                                serverCreateTime = runCatching { json.decodeFromString<Memo>(response).createTime }.getOrDefault("")
                                 offlineStore.remove(staged.id)
                             } catch (e: CancellationException) {
                                 throw e
@@ -501,6 +650,12 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                                     neverSync = false
                                 )
                                 memos = listOf(savedMemo) + memos.filterNot { it.name == savedMemo.name }
+                                val updatedCreated = serverCreateTime.ifBlank { savedMemo.createTime.ifBlank { Instant.now().toString() } }
+                                val withSavedDate = savedMemo.copy(createTime = updatedCreated)
+                                memos = listOf(withSavedDate) + memos.filterNot { it.name == withSavedDate.name }
+                                if (targetName != null) createdAtByMemo = createdAtByMemo + (targetName to updatedCreated)
+                                else createdAtByMemo = createdAtByMemo + (withSavedDate.name to updatedCreated)
+                                featureIndex.save(memos.filterNot { it.offlineOnly }, tagCounts)
                                 onlineSearchResults = null
                                 error = ""
                             }
@@ -513,6 +668,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                 searchQuery = searchQuery, onlineSearchResults = onlineSearchResults,
                 onlineSearchBusy = onlineSearchBusy, onlineSearchError = onlineSearchError,
                 onSearchQuery = { searchQuery = it },
+                tagCounts = tagCounts,
+                createdAtByMemo = createdAtByMemo,
                 onExport = { exportLauncher.launch("umeos-offline-notes.zip") },
                 onNew = { selected = Memo(); draft = TextFieldValue(""); editing = true; error = "" },
                 onOpen = { memo -> selected = memo; draft = TextFieldValue(memo.content, TextRange(memo.content.length)); editing = false; error = "" },
@@ -523,9 +680,13 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                     } else run {
                         val api = MemosApi(base, pat)
                         try {
-                            api.verify()
+                            val verified = api.verify()
                             syncPending(api, offlineStore)
-                            memos = mergeMemos(api.list(), offlineStore.all())
+                            val remote = api.list()
+                            memos = mergeMemos(remote, offlineStore.all())
+                            createdAtByMemo = remote.filter { it.name.isNotBlank() && it.createTime.isNotBlank() }.associate { it.name to it.createTime }
+                            tagCounts = runCatching { api.tagCounts(verified.username) }.getOrDefault(tagCounts)
+                            featureIndex.save(remote, tagCounts)
                             if (searchQuery.isNotBlank()) onlineSearchResults = api.search(searchQuery)
                             offlineMode = false
                             settings.setDeferNetworkUntilRefresh(false)
@@ -641,6 +802,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     onExport: () -> Unit,
     accountActionLabel: String,
     onSearchQuery: (String) -> Unit,
+    tagCounts: Map<String, Int>,
+    createdAtByMemo: Map<String, String>,
     onNew: () -> Unit,
     onOpen: (Memo) -> Unit,
     onRefresh: () -> Unit,
@@ -649,30 +812,71 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
 ) {
     var deleteTarget by remember { mutableStateOf<Memo?>(null) }
     var searchOpen by remember { mutableStateOf(searchQuery.isNotBlank()) }
+    var selectedDate by remember { mutableStateOf<LocalDate?>(null) }
+    var displayedMonth by remember { mutableStateOf(YearMonth.now()) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
     val searchFocusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val searchScope = rememberCoroutineScope()
-    val filteredMemos = remember(memos, searchQuery, onlineSearchResults) {
+    val filteredMemos = remember(memos, searchQuery, onlineSearchResults, selectedDate, createdAtByMemo) {
         val query = searchQuery.trim()
-        if (query.isEmpty()) memos
-        else {
-            val candidates = (memos + onlineSearchResults.orEmpty()).distinctBy {
+        val candidates = (memos + onlineSearchResults.orEmpty()).distinctBy {
                 if (it.offlineOnly && it.name.startsWith("memos/")) it.name else it.offlineId ?: it.name
             }
+        candidates.filter { memo ->
+            val matchesText = if (query.isEmpty()) true else {
             val tag = query.takeIf { it.startsWith('#') }?.drop(1)?.trim()
-            candidates.filter { memo ->
                 if (!tag.isNullOrBlank()) {
                     Regex("(?<![\\w])#${Regex.escape(tag)}(?![\\w])", RegexOption.IGNORE_CASE).containsMatchIn(memo.content)
                 } else memo.content.contains(query, ignoreCase = true) || memo.snippet.contains(query, ignoreCase = true)
             }
+            val matchesDate = selectedDate == null || memoCreationDate(memo, createdAtByMemo) == selectedDate
+            matchesText && matchesDate
         }
     }
+    val datesWithMemos = remember(memos, createdAtByMemo) {
+        (createdAtByMemo.values.mapNotNull { raw -> memoCreationDate(Memo(createTime = raw)) } +
+            memos.mapNotNull { memoCreationDate(it, createdAtByMemo) }).toSet()
+    }
+    val sidebarTags = remember(tagCounts, memos) {
+        val merged = tagCounts.toMutableMap()
+        memos.filter { it.offlineOnly }.forEach { memo ->
+            Regex("(?<![\\w\\\\])#([\\p{L}\\p{N}_'+/-]+)").findAll(memo.content)
+                .map { it.groupValues[1] }.distinct().forEach { tag -> merged[tag] = (merged[tag] ?: 0) + 1 }
+        }
+        merged
+    }
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(drawerContainerColor = G.bg0H, drawerContentColor = G.fg) {
+                CalendarTagSidebar(
+                    month = displayedMonth,
+                    onMonthChange = { displayedMonth = it },
+                    selectedDate = selectedDate,
+                    datesWithMemos = datesWithMemos,
+                    tags = sidebarTags,
+                    onDateClick = { date -> selectedDate = date; onSearchQuery(""); searchScope.launch { drawerState.close() } },
+                    onTagClick = { tag -> selectedDate = null; onSearchQuery("#$tag"); searchOpen = true; searchScope.launch { drawerState.close() } }
+                )
+            }
+        }
+    ) {
     Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column { Text("umeos", style = MaterialTheme.typography.headlineMedium, color = G.yellow); Text(user.displayName.ifBlank { user.username }, color = G.gray) }
+                Column(Modifier.clickable { searchScope.launch { drawerState.open() } }) {
+                    Text("umeos", style = MaterialTheme.typography.headlineMedium, color = G.yellow)
+                    Text(user.displayName.ifBlank { user.username }, color = G.gray)
+                }
                 TextButton(onClick = onAccountAction) { Text(accountActionLabel) }
+            }
+            selectedDate?.let { date ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Created ${date}", color = G.yellow)
+                    TextButton(onClick = { selectedDate = null }) { Text("Clear") }
+                }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(enabled = !busy, onClick = onRefresh) { Text("Refresh") }
@@ -752,7 +956,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                         }
                     }
                 }
-                if (filteredMemos.isEmpty()) item { Text(if (searchQuery.isBlank()) "No notes yet." else "No notes match your search.", color = G.gray, modifier = Modifier.padding(16.dp)) }
+                if (filteredMemos.isEmpty()) item { Text(if (searchQuery.isBlank() && selectedDate == null) "No notes yet." else "No notes match this filter.", color = G.gray, modifier = Modifier.padding(16.dp)) }
             }
         }
         FloatingActionButton(onClick = onNew, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp), containerColor = G.yellow, contentColor = G.bg0) {
@@ -768,6 +972,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                 text = { Text("Export") }
             )
         }
+    }
     }
     deleteTarget?.let { memo ->
         val localOnly = memo.neverSync
@@ -788,7 +993,120 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     }
 }
 
-@Composable private fun MemoEditorScreen(draft: TextFieldValue, onDraft: (TextFieldValue, TextFieldValue) -> Unit, editing: Boolean, onToggle: () -> Unit, busy: Boolean, error: String, onBack: () -> Unit, onSave: () -> Unit) {
+@Composable private fun CalendarTagSidebar(
+    month: YearMonth,
+    onMonthChange: (YearMonth) -> Unit,
+    selectedDate: LocalDate?,
+    datesWithMemos: Set<LocalDate>,
+    tags: Map<String, Int>,
+    onDateClick: (LocalDate) -> Unit,
+    onTagClick: (String) -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize().widthIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Calendar", style = MaterialTheme.typography.titleLarge, color = G.yellow)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = { onMonthChange(month.minusMonths(1)) }) { Text("‹", color = G.yellow, style = MaterialTheme.typography.titleLarge) }
+            Text(month.toString(), color = G.fg, fontWeight = FontWeight.SemiBold)
+            TextButton(onClick = { onMonthChange(month.plusMonths(1)) }) { Text("›", color = G.yellow, style = MaterialTheme.typography.titleLarge) }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            listOf("S", "M", "T", "W", "T", "F", "S").forEach { day ->
+                Text(day, modifier = Modifier.weight(1f), color = G.gray, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+        }
+        val firstOffset = month.atDay(1).dayOfWeek.value % 7
+        repeat(6) { week ->
+            Row(Modifier.fillMaxWidth()) {
+                repeat(7) { weekday ->
+                    val number = week * 7 + weekday - firstOffset + 1
+                    if (number in 1..month.lengthOfMonth()) {
+                        val date = month.atDay(number)
+                        val marked = date in datesWithMemos
+                        val selected = date == selectedDate
+                        Box(
+                            Modifier.weight(1f).aspectRatio(1f).padding(2.dp)
+                                .background(if (selected) G.yellow else if (marked) G.bg2 else G.bg0, MaterialTheme.shapes.small)
+                                .clickable { onDateClick(date) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(number.toString(), color = if (selected) G.bg0 else if (marked) G.yellow else G.fg4,
+                                fontWeight = if (marked || selected) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    } else Spacer(Modifier.weight(1f).aspectRatio(1f))
+                }
+            }
+        }
+        Text("Yellow dates have notes created on that day.", color = G.gray, style = MaterialTheme.typography.bodySmall)
+        HorizontalDivider(color = G.bg2, modifier = Modifier.padding(vertical = 4.dp))
+        Text("Tags", style = MaterialTheme.typography.titleLarge, color = G.yellow)
+        if (tags.isEmpty()) {
+            Text("No tags available.", color = G.gray)
+        } else {
+            tags.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).forEach { (tag, count) ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { onTagClick(tag) }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("#$tag", color = G.fg, maxLines = 1)
+                    Text(count.toString(), color = G.yellow, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun AttachmentStrip(attachments: List<Attachment>, onClick: (Attachment) -> Unit) {
+    if (attachments.isEmpty()) return
+    Column(Modifier.fillMaxWidth().background(G.bg0H).padding(vertical = 6.dp)) {
+        Text("Attachments · tap to open", color = G.gray, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            attachments.forEach { attachment ->
+                val mime = attachment.type.lowercase()
+                val kind = when {
+                    mime.startsWith("image/") -> "IMAGE"
+                    mime.startsWith("video/") -> "VIDEO"
+                    mime.startsWith("audio/") -> "AUDIO"
+                    else -> "FILE"
+                }
+                Surface(
+                    modifier = Modifier.widthIn(max = 240.dp).clickable { onClick(attachment) },
+                    color = G.bg1,
+                    shape = MaterialTheme.shapes.small
+                ) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(kind, color = G.yellow, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        Text(attachment.filename, color = G.fg, maxLines = 1)
+                        Text("${attachment.type} · ${formatAttachmentSize(attachment.size)}", color = G.gray, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatAttachmentSize(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
+    bytes < 1024L * 1024L * 1024L -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    else -> "%.1f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
+}
+
+@Composable private fun MemoEditorScreen(
+    draft: TextFieldValue,
+    onDraft: (TextFieldValue, TextFieldValue) -> Unit,
+    editing: Boolean,
+    onToggle: () -> Unit,
+    busy: Boolean,
+    error: String,
+    attachments: List<Attachment>,
+    onAttachmentClick: (Attachment) -> Unit,
+    onBack: () -> Unit,
+    onSave: () -> Unit
+) {
     val scroll = rememberScrollState()
     val listState = rememberLazyListState()
     val focus = remember { FocusRequester() }
@@ -823,6 +1141,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
             }
             TextButton(enabled = !busy && draft.text.isNotBlank(), onClick = onSave) { Text("Save") }
         }
+        AttachmentStrip(attachments, onAttachmentClick)
         Box(Modifier.weight(1f).fillMaxWidth().background(G.bg0)) {
             if (editing) {
                 EditorView(draft, { onDraft(draft, it) }, scroll, focus, layout, { layout = it })

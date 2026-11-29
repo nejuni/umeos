@@ -124,6 +124,15 @@ object Fmt {
         return v.copy(text = t.substring(0, s) + ins + t.substring(e), selection = TextRange(cursor), composition = null)
     }
 
+    /** Insert a heading-anchor link and leave the caret between its label brackets. */
+    fun anchorLink(v: TextFieldValue): TextFieldValue {
+        val t = v.text
+        val s = v.selection.min.coerceIn(0, t.length)
+        val e = v.selection.max.coerceIn(0, t.length)
+        val ins = "[](#)"
+        return v.copy(text = t.substring(0, s) + ins + t.substring(e), selection = TextRange(s + 1), composition = null)
+    }
+
     fun codeBlock(v: TextFieldValue): TextFieldValue {
         val t = v.text
         val s = v.selection.min.coerceIn(0, t.length)

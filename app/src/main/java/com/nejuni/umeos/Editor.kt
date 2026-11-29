@@ -4,6 +4,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -39,7 +40,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -95,7 +98,23 @@ fun EditorView(
                     .fillMaxWidth()
                     .heightIn(min = minH)
                     .padding(16.dp)
-                    .focusRequester(focus),
+                    .focusRequester(focus)
+                    .pointerInput(layout, value.text, value.selection, scroll.value) {
+                        detectTapGestures { position ->
+                            val textLayout = layout ?: return@detectTapGestures
+                            val lastLine = (textLayout.lineCount - 1).coerceAtLeast(0)
+                            val belowText = position.y > textLayout.getLineBottom(lastLine)
+                            val currentLine = textLayout.getLineForOffset(value.selection.start.coerceIn(0, value.text.length))
+                            if (belowText && currentLine >= lastLine) {
+                                val updated = if (value.text.isNotEmpty() && !value.text.endsWith('\n')) value.text + "\n" else value.text
+                                onChange(value.copy(text = updated, selection = androidx.compose.ui.text.TextRange(updated.length), composition = null))
+                                return@detectTapGestures
+                            }
+                            val offset = if (belowText) textLayout.getLineEnd(lastLine, visibleEnd = true)
+                                else textLayout.getOffsetForPosition(Offset(position.x, position.y))
+                            onChange(value.copy(selection = androidx.compose.ui.text.TextRange(offset.coerceIn(0, value.text.length)), composition = null))
+                        }
+                    },
                 textStyle = TextStyle(
                     color = G.fg,
                     fontFamily = FontFamily.Monospace,
@@ -132,20 +151,21 @@ private class Tool(
 )
 
 private val tools = listOf(
-    Tool(null, null, "Heading (tap again for ##, ###...)", R.drawable.ic_heading_h) { Fmt.heading(it) },
+    Tool("[](#)", null, "Link to heading (caret in label)") { Fmt.anchorLink(it) },
     Tool(null, null, "Code block", R.drawable.ic_code_slash) { Fmt.codeBlock(it) },
-    Tool("-", null, "Bullet list") { Fmt.bullet(it) },
+    Tool(null, null, "Heading (tap again for ##, ###...)", R.drawable.ic_heading_h) { Fmt.heading(it) },
+    Tool(null, Icons.Filled.FormatListNumbered, "Numbered list") { Fmt.numbered(it) },
+    Tool(null, Icons.Filled.HorizontalRule, "Divider") { Fmt.rule(it) },
+    Tool(null, Icons.Filled.FormatQuote, "Quote") { Fmt.quote(it) },
     Tool(null, null, "To-do", R.drawable.ic_check_square) { Fmt.todo(it) },
+    Tool("-", null, "Bullet list") { Fmt.bullet(it) },
     Tool(null, Icons.Filled.FormatBold, "Bold") { Fmt.wrap(it, "**") },
     Tool(null, Icons.Filled.FormatItalic, "Italic") { Fmt.wrap(it, "*") },
     Tool(null, Icons.Filled.StrikethroughS, "Strikethrough") { Fmt.wrap(it, "~~") },
     Tool(null, Icons.Filled.Code, "Inline code") { Fmt.wrap(it, "`") },
     Tool(null, Icons.Filled.Link, "Link") { Fmt.link(it) },
     Tool(null, Icons.Filled.Image, "Image") { Fmt.link(it, image = true) },
-    Tool(null, Icons.Filled.FormatQuote, "Quote") { Fmt.quote(it) },
-    Tool(null, Icons.Filled.FormatListNumbered, "Numbered list") { Fmt.numbered(it) },
     Tool(null, Icons.Filled.TableChart, "Table") { Fmt.table(it) },
-    Tool(null, Icons.Filled.HorizontalRule, "Divider") { Fmt.rule(it) },
     Tool(null, Icons.Filled.FormatIndentIncrease, "Indent") { Fmt.indent(it) },
     Tool(null, Icons.Filled.FormatIndentDecrease, "Outdent") { Fmt.outdent(it) }
 )
