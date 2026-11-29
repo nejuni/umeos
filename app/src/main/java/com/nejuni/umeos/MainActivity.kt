@@ -119,6 +119,10 @@ private fun isServerOfflineFailure(error: Throwable): Boolean {
     return status == null || status == 408 || status >= 500
 }
 
+private fun isParentFilterUnsupported(error: Throwable): Boolean =
+    error.message.orEmpty().contains("undeclared reference to 'parent'", ignoreCase = true) ||
+        error.message.orEmpty().contains("undeclared reference to parent", ignoreCase = true)
+
 @Serializable private data class OfflineMemoRecord(
     val id: String,
     val content: String,
@@ -287,26 +291,36 @@ private class MemosApi(private val base: String, private val pat: String) {
     }
     suspend fun verify() = withContext(Dispatchers.IO) { json.decodeFromString<UserEnvelope>(request("/api/auth/me")).user }
     suspend fun list(): List<Memo> = withContext(Dispatchers.IO) {
-        val results = linkedMapOf<String, Memo>()
-        val seen = mutableSetOf<String>()
-        var token: String? = null
-        do {
-            val url = base.trimEnd('/').plus("/api/memos").toHttpUrl().newBuilder()
-                .addQueryParameter("pageSize", "1000")
-                .addQueryParameter("orderBy", "create_time desc")
-                .addQueryParameter("state", "NORMAL")
-                .addQueryParameter("filter", "parent == null")
-            token?.let { url.addQueryParameter("pageToken", it) }
-            val page = json.decodeFromString<MemoList>(request(url.build().toString()))
-            page.memos.forEach { results[it.name] = it }
-            token = page.nextPageToken.takeIf { it.isNotBlank() && seen.add(it) }
-        } while (token != null)
-        results.values.toList()
+        suspend fun fetch(excludeComments: Boolean): List<Memo> {
+            val results = linkedMapOf<String, Memo>()
+            val seen = mutableSetOf<String>()
+            var token: String? = null
+            do {
+                val url = base.trimEnd('/').plus("/api/memos").toHttpUrl().newBuilder()
+                    .addQueryParameter("pageSize", "1000")
+                    .addQueryParameter("orderBy", "create_time desc")
+                    .addQueryParameter("state", "NORMAL")
+                if (excludeComments) url.addQueryParameter("filter", "parent == null")
+                token?.let { url.addQueryParameter("pageToken", it) }
+                val page = json.decodeFromString<MemoList>(request(url.build().toString()))
+                page.memos.forEach { results[it.name] = it }
+                token = page.nextPageToken.takeIf { it.isNotBlank() && seen.add(it) }
+            } while (token != null)
+            return results.values.toList()
+        }
+        try { fetch(excludeComments = true) } catch (e: Exception) {
+            if (isParentFilterUnsupported(e)) fetch(excludeComments = false) else throw e
+        }
     }
     suspend fun tagCounts(username: String): Map<String, Int> = withContext(Dispatchers.IO) {
-        val url = (base.trimEnd('/') + "/api/users/${username}:getStats").toHttpUrl().newBuilder()
-            .addQueryParameter("filter", "parent == null").build()
-        json.decodeFromString<UserStats>(request(url.toString())).tagCounts
+        val endpoint = base.trimEnd('/') + "/api/users/${username}:getStats"
+        try {
+            val url = endpoint.toHttpUrl().newBuilder().addQueryParameter("filter", "parent == null").build()
+            json.decodeFromString<UserStats>(request(url.toString())).tagCounts
+        } catch (e: Exception) {
+            if (!isParentFilterUnsupported(e)) throw e
+            json.decodeFromString<UserStats>(request(endpoint)).tagCounts
+        }
     }
     suspend fun search(query: String): List<Memo> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
@@ -316,23 +330,27 @@ private class MemosApi(private val base: String, private val pat: String) {
         val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
             .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
         val predicate = if (tag != null) "\"$escaped\" in tags" else "content.contains(\"$escaped\")"
-        val filter = "($predicate) && parent == null"
-        require(filter.toByteArray(Charsets.UTF_8).size <= 8 * 1024) { "Search query is too long." }
-
-        val results = linkedMapOf<String, Memo>()
-        val seenTokens = mutableSetOf<String>()
-        var pageToken: String? = null
-        do {
-            val urlBuilder = (base.trimEnd('/') + "/api/memos").toHttpUrl().newBuilder()
-                .addQueryParameter("pageSize", "100")
-                .addQueryParameter("state", "NORMAL")
-                .addQueryParameter("filter", filter)
-            pageToken?.let { urlBuilder.addQueryParameter("pageToken", it) }
-            val page = json.decodeFromString<MemoList>(request(urlBuilder.build().toString()))
-            page.memos.forEach { results[it.name] = it }
-            pageToken = page.nextPageToken.takeIf { it.isNotBlank() && seenTokens.add(it) }
-        } while (pageToken != null)
-        results.values.toList()
+        suspend fun fetch(excludeComments: Boolean): List<Memo> {
+            val filter = if (excludeComments) "($predicate) && parent == null" else predicate
+            require(filter.toByteArray(Charsets.UTF_8).size <= 8 * 1024) { "Search query is too long." }
+            val results = linkedMapOf<String, Memo>()
+            val seenTokens = mutableSetOf<String>()
+            var pageToken: String? = null
+            do {
+                val urlBuilder = (base.trimEnd('/') + "/api/memos").toHttpUrl().newBuilder()
+                    .addQueryParameter("pageSize", "100")
+                    .addQueryParameter("state", "NORMAL")
+                    .addQueryParameter("filter", filter)
+                pageToken?.let { urlBuilder.addQueryParameter("pageToken", it) }
+                val page = json.decodeFromString<MemoList>(request(urlBuilder.build().toString()))
+                page.memos.forEach { results[it.name] = it }
+                pageToken = page.nextPageToken.takeIf { it.isNotBlank() && seenTokens.add(it) }
+            } while (pageToken != null)
+            return results.values.toList()
+        }
+        try { fetch(excludeComments = true) } catch (e: Exception) {
+            if (isParentFilterUnsupported(e)) fetch(excludeComments = false) else throw e
+        }
     }
     suspend fun attachments(memoName: String): List<Attachment> = withContext(Dispatchers.IO) {
         val results = mutableListOf<Attachment>()

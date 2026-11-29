@@ -151,7 +151,7 @@ private class Tool(
 )
 
 private val tools = listOf(
-    Tool("[](#)", null, "Link to heading (caret in label)") { Fmt.anchorLink(it) },
+    Tool("U", null, "Link to heading (caret in label)") { Fmt.anchorLink(it) },
     Tool(null, null, "Code block", R.drawable.ic_code_slash) { Fmt.codeBlock(it) },
     Tool(null, null, "Heading (tap again for ##, ###...)", R.drawable.ic_heading_h) { Fmt.heading(it) },
     Tool(null, Icons.Filled.FormatListNumbered, "Numbered list") { Fmt.numbered(it) },
