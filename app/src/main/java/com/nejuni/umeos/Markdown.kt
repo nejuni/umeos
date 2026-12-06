@@ -195,9 +195,9 @@ object Markdown {
             var first = true
             while (i < lines.size && lines[i].isNotBlank() && (first || !startsBlock(lines, i))) {
                 val l = lines[i]
-                val hard = l.endsWith("  ") || l.endsWith("\\")
+                // every line break in the editor stays a line break in view mode
                 sb.append(l.trim().removeSuffix("\\").trimEnd())
-                sb.append(if (hard) "\n" else " ")
+                sb.append("\n")
                 first = false
                 i++
             }

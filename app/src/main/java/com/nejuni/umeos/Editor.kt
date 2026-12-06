@@ -204,25 +204,39 @@ internal fun ToolGlyph(t: Tool, tint: Color, size: Dp = 22.dp) {
     }
 }
 
+/** How many tools fit across the bar. More than this scroll, in slots of the same width. */
+private const val TOOLBAR_SLOTS = 7
+
 @Composable
 fun FormatBar(onEdit: ((TextFieldValue) -> TextFieldValue) -> Unit) {
-    Row(
+    val list = visibleTools()
+    BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 6.dp)
             .glass(Glass.card, strength = 0.8f)
-            .horizontalScroll(rememberScrollState())
     ) {
-        visibleTools().forEach { t ->
-            Box(
-                Modifier
-                    .width(48.dp)
-                    .height(44.dp)
-                    .clickable { onEdit(t.edit) },
-                contentAlignment = Alignment.Center
-            ) {
-                ToolGlyph(t, G.fg)
+        val slot = maxWidth / TOOLBAR_SLOTS
+        if (list.size <= TOOLBAR_SLOTS) {
+            Row(Modifier.fillMaxWidth()) {
+                list.forEach { t -> ToolButton(t, Modifier.weight(1f)) { onEdit(t.edit) } }
+            }
+        } else {
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                list.forEach { t -> ToolButton(t, Modifier.width(slot)) { onEdit(t.edit) } }
             }
         }
+    }
+}
+
+@Composable
+private fun ToolButton(t: Tool, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .height(44.dp)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        ToolGlyph(t, G.fg)
     }
 }

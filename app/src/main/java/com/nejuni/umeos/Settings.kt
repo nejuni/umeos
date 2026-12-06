@@ -1,6 +1,7 @@
 package com.nejuni.umeos
 
 import android.content.Context
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,8 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -40,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -174,11 +177,25 @@ fun SettingsContent(onBack: () -> Unit, onTheme: (Palette) -> Unit) {
     Spacer(Modifier.size(4.dp))
 }
 
-private val TOOL_ROW_HEIGHT: Dp = 46.dp
+private val TOOL_ROW_HEIGHT: Dp = 50.dp
+private val ToolRowShape = RoundedCornerShape(16.dp)
+
+/** Six-dot drag grip (two columns of three dots). */
+@Composable
+private fun GripDots(tint: Color) {
+    Canvas(Modifier.size(14.dp, 20.dp)) {
+        val r = 2.dp.toPx()
+        for (x in listOf(size.width * 0.25f, size.width * 0.75f)) {
+            for (y in listOf(size.height * 0.15f, size.height * 0.5f, size.height * 0.85f)) {
+                drawCircle(tint, r, Offset(x, y))
+            }
+        }
+    }
+}
 
 /**
- * Option A: every tool is a glass row. Hold a row and drag it to reorder,
- * tap the eye to show or hide that tool in the editor toolbar.
+ * Glass rows: icon and name on the left, then the eye (show or hide in the editor toolbar)
+ * and a six-dot grip. Hold a row or its grip and drag to reorder.
  */
 @Composable
 private fun ToolbarOrderEditor() {
@@ -197,23 +214,44 @@ private fun ToolbarOrderEditor() {
     }
 
     Column(
-        Modifier.fillMaxWidth().clip(Glass.small)
-            .background(G.fg.copy(alpha = 0.05f))
-            .border(1.dp, G.fg.copy(alpha = 0.12f), Glass.small)
+        Modifier.fillMaxWidth()
+            .glass(Glass.card, strength = 0.9f)
             .padding(6.dp)
     ) {
-        Text(
-            "Hold a row to drag it. Tap the eye to show or hide.",
-            color = G.gray,
-            fontSize = 11.sp,
-            modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 6.dp)
-        )
         ids.toList().forEach { id ->
             val tool = byId[id] ?: return@forEach
             key(id) {
                 val dragging = draggingId == id
                 val hidden = id in G.hiddenTools
                 val contentAlpha = if (hidden) 0.4f else 1f
+                val dragZone = Modifier.pointerInput(id) {
+                    fun finish() {
+                        draggingId = null
+                        dragY = 0f
+                        commitOrder()
+                    }
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            draggingId = id
+                            dragY = 0f
+                        },
+                        onDrag = { change, amount ->
+                            change.consume()
+                            dragY += amount.y
+                            val current = ids.indexOf(id)
+                            val target = (current + (dragY / rowPx).roundToInt()).coerceIn(0, ids.lastIndex)
+                            if (target != current) {
+                                ids.add(target, ids.removeAt(current))
+                                dragY -= (target - current) * rowPx
+                            }
+                            val now = ids.indexOf(id)
+                            dragY = dragY.coerceIn(-now * rowPx, (ids.lastIndex - now) * rowPx)
+                        },
+                        onDragEnd = { finish() },
+                        onDragCancel = { finish() }
+                    )
+                }
                 Row(
                     Modifier.fillMaxWidth().height(TOOL_ROW_HEIGHT)
                         .zIndex(if (dragging) 1f else 0f)
@@ -222,63 +260,29 @@ private fun ToolbarOrderEditor() {
                             scaleX = if (dragging) 1.03f else 1f
                             scaleY = if (dragging) 1.03f else 1f
                         }
-                        .padding(vertical = 2.dp)
-                        .clip(Glass.small)
-                        .background(if (dragging) G.yellow.copy(alpha = 0.20f) else G.fg.copy(alpha = 0.06f))
-                        .border(1.dp, if (dragging) G.yellow else G.fg.copy(alpha = 0.12f), Glass.small),
+                        .padding(vertical = 3.dp)
+                        .clip(ToolRowShape)
+                        .background(if (dragging) G.yellow.copy(alpha = 0.24f) else G.fg.copy(alpha = 0.07f))
+                        .border(1.dp, if (dragging) G.yellow.copy(alpha = 0.8f) else G.fg.copy(alpha = 0.16f), ToolRowShape),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        Modifier.weight(1f).fillMaxHeight()
-                            .pointerInput(id) {
-                                fun finish() {
-                                    draggingId = null
-                                    dragY = 0f
-                                    commitOrder()
-                                }
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        draggingId = id
-                                        dragY = 0f
-                                    },
-                                    onDrag = { change, amount ->
-                                        change.consume()
-                                        dragY += amount.y
-                                        val current = ids.indexOf(id)
-                                        val target = (current + (dragY / rowPx).roundToInt()).coerceIn(0, ids.lastIndex)
-                                        if (target != current) {
-                                            ids.add(target, ids.removeAt(current))
-                                            dragY -= (target - current) * rowPx
-                                        }
-                                        val now = ids.indexOf(id)
-                                        dragY = dragY.coerceIn(-now * rowPx, (ids.lastIndex - now) * rowPx)
-                                    },
-                                    onDragEnd = { finish() },
-                                    onDragCancel = { finish() }
-                                )
-                            },
+                        Modifier.weight(1f).fillMaxHeight().then(dragZone),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.width(44.dp), contentAlignment = Alignment.Center) {
                             ToolGlyph(tool, G.fg.copy(alpha = contentAlpha), 20.dp)
                         }
                         Text(
                             tool.name,
                             color = G.fg.copy(alpha = contentAlpha),
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
                             maxLines = 1,
                             modifier = Modifier.weight(1f)
                         )
-                        Icon(
-                            Icons.Filled.DragHandle,
-                            contentDescription = "Drag to reorder",
-                            tint = if (dragging) G.yellow else G.fg.copy(alpha = 0.45f),
-                            modifier = Modifier.padding(end = 6.dp).size(20.dp)
-                        )
                     }
                     Box(
-                        Modifier.size(TOOL_ROW_HEIGHT).clip(Glass.small).clickable {
+                        Modifier.width(44.dp).fillMaxHeight().clickable {
                             val hiddenNow = G.hiddenTools
                             val next = when {
                                 id in hiddenNow -> hiddenNow - id
@@ -294,8 +298,14 @@ private fun ToolbarOrderEditor() {
                             if (hidden) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                             contentDescription = if (hidden) "Show ${tool.name}" else "Hide ${tool.name}",
                             tint = if (hidden) G.fg.copy(alpha = 0.4f) else G.yellow,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(22.dp)
                         )
+                    }
+                    Box(
+                        Modifier.width(40.dp).fillMaxHeight().then(dragZone),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        GripDots(if (dragging) G.yellow else if (hidden) G.fg.copy(alpha = 0.4f) else G.yellow.copy(alpha = 0.85f))
                     }
                 }
             }
