@@ -125,8 +125,13 @@ internal fun AttachmentStrip(
                 val isPicked = attachment.name in picked
                 Box(
                     modifier = Modifier.widthIn(max = 240.dp)
-                        .glass(Glass.small, tint = if (isPicked) G.yellow else G.bg1, strength = if (isPicked) 1.4f else 0.8f)
-                        .then(if (isPicked) Modifier.border(1.5.dp, G.yellow.copy(alpha = 0.85f), Glass.small) else Modifier)
+                        .glass(Glass.small, tint = G.bg1, strength = 0.8f)
+                        .then(
+                            if (isPicked) Modifier
+                                .background(G.yellow.copy(alpha = 0.10f), Glass.small)
+                                .border(1.5.dp, G.yellow.copy(alpha = 0.85f), Glass.small)
+                            else Modifier
+                        )
                         .combinedClickable(
                             onClick = {
                                 if (selecting) {
@@ -155,7 +160,8 @@ internal fun AttachmentStrip(
                             Text(attachment.filename, color = G.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 "${attachment.type} · ${formatAttachmentSize(attachment.size)}",
-                                color = G.gray, style = MaterialTheme.typography.labelSmall, maxLines = 1
+                                color = if (isPicked) G.fg.copy(alpha = 0.75f) else G.gray,
+                                style = MaterialTheme.typography.labelSmall, maxLines = 1
                             )
                         }
                     }

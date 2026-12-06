@@ -45,6 +45,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -88,7 +89,7 @@ fun resolveUpload(context: Context, uri: Uri): UploadItem {
     return UploadItem(uri, name, mime, size)
 }
 
-/** Liquid glass progress bar: gradient fill with a wet highlight and a moving sheen. */
+/** Transparent liquid-glass progress bar: no colour of its own, only theme-tinted frosted glass with a moving sheen. */
 @Composable
 fun LiquidProgress(fraction: Float, indeterminate: Boolean, modifier: Modifier = Modifier) {
     val animated by animateFloatAsState(fraction.coerceIn(0f, 1f), tween(300), label = "progress")
@@ -98,7 +99,7 @@ fun LiquidProgress(fraction: Float, indeterminate: Boolean, modifier: Modifier =
     )
     Box(
         modifier.height(14.dp).clip(Glass.pill)
-            .background(G.fg.copy(alpha = 0.10f))
+            .background(G.bg0H.copy(alpha = 0.22f))
             .border(1.dp, Glass.edge, Glass.pill)
             .drawBehind {
                 val w = size.width
@@ -109,20 +110,33 @@ fun LiquidProgress(fraction: Float, indeterminate: Boolean, modifier: Modifier =
                 val x1 = (start + fillW).coerceAtMost(w)
                 if (x1 - x0 > 1f) {
                     val corner = CornerRadius(h / 2f)
+                    // Clear frosted body, tinted only by the theme's foreground colour.
                     drawRoundRect(
-                        brush = Brush.horizontalGradient(listOf(G.yellow, G.aqua), startX = x0, endX = x1),
+                        brush = Brush.verticalGradient(
+                            listOf(G.fg.copy(alpha = 0.28f), G.fg.copy(alpha = 0.10f))
+                        ),
                         topLeft = Offset(x0, 0f), size = Size(x1 - x0, h), cornerRadius = corner
                     )
+                    // Glass rim.
                     drawRoundRect(
-                        color = Color.White.copy(alpha = 0.32f),
-                        topLeft = Offset(x0 + h * 0.4f, h * 0.15f),
-                        size = Size((x1 - x0 - h * 0.8f).coerceAtLeast(0f), h * 0.28f),
-                        cornerRadius = CornerRadius(h * 0.14f)
+                        brush = Brush.verticalGradient(
+                            listOf(G.fg.copy(alpha = 0.55f), G.fg.copy(alpha = 0.12f))
+                        ),
+                        topLeft = Offset(x0 + 0.5f, 0.5f), size = Size(x1 - x0 - 1f, h - 1f), cornerRadius = corner,
+                        style = Stroke(width = 1.dp.toPx())
                     )
+                    // Specular highlight.
+                    drawRoundRect(
+                        color = G.fg.copy(alpha = 0.30f),
+                        topLeft = Offset(x0 + h * 0.4f, h * 0.15f),
+                        size = Size((x1 - x0 - h * 0.8f).coerceAtLeast(0f), h * 0.26f),
+                        cornerRadius = CornerRadius(h * 0.13f)
+                    )
+                    // Moving sheen.
                     val sx = x0 + (x1 - x0) * phase
                     drawRoundRect(
                         brush = Brush.horizontalGradient(
-                            listOf(Color.Transparent, Color.White.copy(alpha = 0.35f), Color.Transparent),
+                            listOf(Color.Transparent, G.fg.copy(alpha = 0.25f), Color.Transparent),
                             startX = sx - h * 2f, endX = sx + h * 2f
                         ),
                         topLeft = Offset(x0, 0f), size = Size(x1 - x0, h), cornerRadius = corner
@@ -141,14 +155,14 @@ fun TransferBar(transfer: Transfer, modifier: Modifier = Modifier) {
     val fraction = if (known) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
     Column(modifier.fillMaxWidth().glass(Glass.card, tint = G.bg1, strength = 1.2f).padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (transfer.upload) Icons.Filled.FileUpload else Icons.Filled.FileDownload, null, tint = G.yellow, modifier = Modifier.size(18.dp))
+            Icon(if (transfer.upload) Icons.Filled.FileUpload else Icons.Filled.FileDownload, null, tint = G.fg, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(
                 (if (transfer.upload) "Uploading " else "Downloading ") + transfer.title,
                 color = G.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f)
             )
-            if (known) Text("${(fraction * 100).toInt()}%", color = G.yellow, style = MaterialTheme.typography.labelMedium)
+            if (known) Text("${(fraction * 100).toInt()}%", color = G.fg, style = MaterialTheme.typography.labelMedium)
         }
         Spacer(Modifier.height(8.dp))
         LiquidProgress(fraction, indeterminate = !known, modifier = Modifier.fillMaxWidth())
