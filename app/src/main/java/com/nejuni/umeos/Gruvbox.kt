@@ -63,12 +63,16 @@ object Themes {
         p("white", "White", true, 0xFFFFFF, 0xF7F7F7, 0xEDEDED, 0xDDDDDD, 0xC0C0C0, 0x1F1F1F, 0x555555, 0x888888, 0xC62828, 0x2E7D32, 0x1F6FEB, 0x1F6FEB, 0x7B1FA2, 0x00796B, 0xE65100)
     )
 
-    fun byId(id: String?): Palette = all.firstOrNull { it.id == id } ?: all.first()
+    const val DEFAULT_ID = "rose-pine"
+
+    val default: Palette get() = all.first { it.id == DEFAULT_ID }
+
+    fun byId(id: String?): Palette = all.firstOrNull { it.id == id } ?: default
 }
 
 /** Reads of these properties are Compose state reads, so changing [palette] recolours the whole UI. */
 object G {
-    var palette by mutableStateOf(Themes.all.first())
+    var palette by mutableStateOf(Themes.default)
     val bg0H get() = palette.bg0H
     val bg0 get() = palette.bg0
     val bg1 get() = palette.bg1

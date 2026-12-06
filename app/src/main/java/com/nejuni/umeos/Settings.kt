@@ -80,15 +80,12 @@ fun SettingsContent(onBack: () -> Unit, onTheme: (Palette) -> Unit) {
     var themeOpen by remember { mutableStateOf(false) }
     var toolbarOpen by remember { mutableStateOf(false) }
 
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            "‹",
-            color = G.fg4,
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.clip(CircleShape).clickable(onClick = onBack).padding(horizontal = 10.dp)
-        )
-        Text("Settings", color = G.yellow, style = MaterialTheme.typography.titleMedium)
-    }
+    Text(
+        "Settings",
+        color = G.yellow,
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.fillMaxWidth().clip(Glass.small).clickable(onClick = onBack).padding(vertical = 6.dp)
+    )
 
     SettingsPill(onClick = { themeOpen = !themeOpen }, content = {
         Icon(Icons.Filled.Palette, contentDescription = null, tint = G.yellow, modifier = Modifier.size(16.dp))

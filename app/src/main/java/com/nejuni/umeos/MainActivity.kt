@@ -771,10 +771,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                         runCatching {
                             if (pinned.any { it.key == key }) {
                                 pinnedStore.unpin(key)
-                                Toast.makeText(context, "Unpinned", Toast.LENGTH_SHORT).show()
                             } else {
                                 pinnedStore.pin(PinnedRecord(key, memo.content, System.currentTimeMillis().toString(), memo.createTime, memo.visibility))
-                                Toast.makeText(context, "Saved on this device and pinned", Toast.LENGTH_SHORT).show()
                             }
                             pinned = pinnedStore.all()
                         }.onFailure { Toast.makeText(context, "Pin failed: ${it.message}", Toast.LENGTH_LONG).show() }
@@ -991,7 +989,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                     tags = sidebarTags,
                     onDateClick = { date -> selectedDate = date; onSearchQuery(""); searchScope.launch { drawerState.close() } },
                     onTagClick = { tag -> selectedDate = null; onSearchQuery("#$tag"); searchOpen = true; searchScope.launch { drawerState.close() } },
-                    onTheme = onTheme
+                    onTheme = onTheme,
+                    drawerClosed = drawerState.isClosed
                 )
               }
             }
@@ -1168,9 +1167,11 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     tags: Map<String, Int>,
     onDateClick: (LocalDate) -> Unit,
     onTagClick: (String) -> Unit,
-    onTheme: (Palette) -> Unit
+    onTheme: (Palette) -> Unit,
+    drawerClosed: Boolean
 ) {
     var settingsOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(drawerClosed) { if (drawerClosed) settingsOpen = false }
     val monthName = month.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())
     Column(
         Modifier.fillMaxSize().clip(Glass.card).background(G.bg0H).glass(Glass.card, strength = 0.9f)
@@ -1247,7 +1248,6 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
         ) {
             Icon(Icons.Filled.Settings, contentDescription = null, tint = G.yellow, modifier = Modifier.size(16.dp))
             Text("  Settings", color = G.fg, fontSize = 13.sp)
-            Text("  ›", color = G.fg4, fontSize = 14.sp)
         }
       }
     }
