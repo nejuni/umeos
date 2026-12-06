@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -118,18 +117,13 @@ internal fun CommentsPanel(ui: CommentsUi, modifier: Modifier = Modifier) {
         }
     }
     deleteTarget?.let { comment ->
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            containerColor = G.bg1.copy(alpha = 0.94f),
-            shape = Glass.card,
-            title = { Text("Delete comment?") },
-            text = { Text("Delete this comment? This action cannot be undone.") },
-            confirmButton = {
-                TextButton(onClick = { deleteTarget = null; ui.onDelete(comment) }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } }
+        GlassAlert(
+            title = "Delete comment?",
+            message = "Delete this comment? This action cannot be undone.",
+            confirmText = "Delete",
+            destructive = true,
+            onConfirm = { deleteTarget = null; ui.onDelete(comment) },
+            onDismiss = { deleteTarget = null }
         )
     }
 }
@@ -148,21 +142,11 @@ private fun CommentRow(comment: Memo, onRequestDelete: (Memo) -> Unit) {
         enableDismissFromStartToEnd = false,
         modifier = Modifier.padding(vertical = 4.dp),
         backgroundContent = {
-            if (swiping) {
-                Row(
-                    Modifier.fillMaxSize().clip(Glass.small).background(G.red.copy(alpha = 0.16f)).padding(end = 22.dp),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                    Text(" Delete", color = MaterialTheme.colorScheme.error)
-                }
-            }
+            if (swiping) SwipeActionPill(state, G.red, Icons.Filled.Delete, "Delete", alignEnd = true, shape = Glass.small)
         }
     ) {
         Column(
             Modifier.fillMaxWidth()
-                .then(if (swiping) Modifier.clip(Glass.small).background(G.bg0H) else Modifier)
                 .glass(Glass.small, strength = 0.8f)
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {

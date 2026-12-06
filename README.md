@@ -83,6 +83,7 @@ The app first shows only the name and type of each file, so nothing is downloade
 
 - **Pictures, videos and audio:** tap to download and open them
 - **Other files:** tap to open Android's share menu
+- **Hold an attachment** (in the editor or in preview) to open a glass menu: **Rename**, **Delete**, or **Select several** to delete a batch at once. These need a server connection.
 
 ## What it does not do
 

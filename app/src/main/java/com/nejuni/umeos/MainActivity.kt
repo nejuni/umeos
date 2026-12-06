@@ -72,7 +72,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.material3.TextButton
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -546,6 +546,24 @@ private class MemosApi(private val base: String, private val pat: String) {
             error("unreachable")
         }
     }
+    /** Renames an attachment (docs/06 section 6.6). Only `filename` can change. */
+    suspend fun renameAttachment(attachment: Attachment, filename: String): Attachment = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("name", attachment.name); put("filename", filename) }
+        json.decodeFromString<Attachment>(request("/api/${attachment.name}?update_mask=filename", "PATCH", body.toString()))
+    }
+    /** Deletes one attachment, or many at once (docs/06 section 6.7; the batch call takes at most 100 names). */
+    suspend fun deleteAttachments(names: List<String>) = withContext(Dispatchers.IO) {
+        names.distinct().chunked(100).forEach { chunk ->
+            if (chunk.size == 1) request("/api/${chunk[0]}", "DELETE")
+            else request("/api/attachments:batchDelete", "POST", buildJsonObject {
+                putJsonArray("names") { chunk.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+            }.toString())
+        }
+    }
+    /** Drops downloaded copies of attachments that were renamed or deleted. */
+    fun forgetCached(attachments: List<Attachment>, outputDir: File) {
+        attachments.forEach { runCatching { attachmentCacheFile(it, outputDir).delete() } }
+    }
     /** Replaces the memo's attachment set (docs/05 section 5.8.2). */
     suspend fun setAttachments(memoName: String, names: List<String>) = withContext(Dispatchers.IO) {
         val body = buildJsonObject {
@@ -841,6 +859,45 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                             } finally {
                                 uploadTransfer = null
                             }
+                        }
+                    }
+                },
+                onRenameAttachment = { att, newName ->
+                    if (localMode || offlineMode) {
+                        Toast.makeText(context, "Renaming attachments needs a server connection.", Toast.LENGTH_LONG).show()
+                    } else scope.launch {
+                        try {
+                            val api = MemosApi(base, pat)
+                            val updated = api.renameAttachment(att, newName)
+                            val renamed = att.copy(filename = updated.filename.ifBlank { newName })
+                            val swap: (Attachment) -> Attachment = { if (it.name == att.name) renamed else it }
+                            api.forgetCached(listOf(att), File(context.cacheDir, "attachments"))
+                            selected = selected?.let { it.copy(attachments = it.attachments.map(swap)) }
+                            memos = memos.map { m -> if (m.attachments.any { it.name == att.name }) m.copy(attachments = m.attachments.map(swap)) else m }
+                            stagedAttachments = stagedAttachments.map(swap)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "Rename failed: ${e.message ?: att.filename}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                },
+                onDeleteAttachments = { doomed ->
+                    if (localMode || offlineMode) {
+                        Toast.makeText(context, "Deleting attachments needs a server connection.", Toast.LENGTH_LONG).show()
+                    } else scope.launch {
+                        try {
+                            val api = MemosApi(base, pat)
+                            api.deleteAttachments(doomed.map { it.name })
+                            val gone = doomed.map { it.name }.toSet()
+                            api.forgetCached(doomed, File(context.cacheDir, "attachments"))
+                            selected = selected?.let { it.copy(attachments = it.attachments.filter { a -> a.name !in gone }) }
+                            memos = memos.map { m -> if (m.attachments.any { it.name in gone }) m.copy(attachments = m.attachments.filter { a -> a.name !in gone }) else m }
+                            stagedAttachments = stagedAttachments.filter { it.name !in gone }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "Delete failed: ${e.message ?: "attachment"}", Toast.LENGTH_LONG).show()
                         }
                     }
                 },
@@ -1284,37 +1341,28 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                         else if (value == SwipeToDismissBoxValue.StartToEnd) onTogglePin(memo)
                         false
                     })
+                    val swiping = dismissState.dismissDirection != SwipeToDismissBoxValue.Settled
+                    val swipeInset by animateDpAsState(if (swiping) 18.dp else 0.dp, label = "swipeInset")
                     SwipeToDismissBox(
                         state = dismissState,
                         enableDismissFromStartToEnd = true,
                         enableDismissFromEndToStart = true,
+                        modifier = Modifier.padding(vertical = 2.dp),
                         backgroundContent = {
                             when (dismissState.dismissDirection) {
-                                SwipeToDismissBoxValue.EndToStart -> Row(
-                                    Modifier.fillMaxSize().clip(Glass.card).background(G.red.copy(alpha = 0.16f)).padding(end = 22.dp),
-                                    horizontalArrangement = Arrangement.End,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                                    Text(" Delete", color = MaterialTheme.colorScheme.error)
-                                }
-                                SwipeToDismissBoxValue.StartToEnd -> Row(
-                                    Modifier.fillMaxSize().clip(Glass.card).background(G.yellow.copy(alpha = 0.14f)).padding(start = 22.dp),
-                                    horizontalArrangement = Arrangement.Start,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Filled.PushPin, contentDescription = null, tint = G.yellow)
-                                    Text(if (isPinned) " Unpin" else " Pin", color = G.yellow)
-                                }
+                                SwipeToDismissBoxValue.EndToStart ->
+                                    SwipeActionPill(dismissState, G.red, Icons.Filled.Delete, "Delete", alignEnd = true)
+                                SwipeToDismissBoxValue.StartToEnd ->
+                                    SwipeActionPill(dismissState, G.yellow, Icons.Filled.PushPin, if (isPinned) "Unpin" else "Pin", alignEnd = false)
                                 else -> Unit
                             }
                         }
                     ) {
                         Column(
                             Modifier.fillMaxWidth()
-                                .then(if (dismissState.dismissDirection != SwipeToDismissBoxValue.Settled) Modifier.background(G.bg0H) else Modifier)
+                                .then(if (swiping) Modifier.glass(Glass.pill, tint = G.bg1, strength = 1.2f) else Modifier)
                         ) {
-                            Column(Modifier.fillMaxWidth().clickable { onOpen(memo) }.padding(horizontal = 4.dp, vertical = 14.dp)) {
+                            Column(Modifier.fillMaxWidth().clickable { onOpen(memo) }.padding(horizontal = 4.dp + swipeInset, vertical = 12.dp)) {
                                 Text(memo.snippet.ifBlank { memo.content }, color = G.fg, maxLines = 2)
                                 val status = when {
                                     memo.neverSync -> "Local only"
@@ -1326,7 +1374,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                                     Text(status, style = MaterialTheme.typography.labelSmall, color = if (memo.offlineOnly) G.yellow else G.gray)
                                 }
                             }
-                            HorizontalDivider(color = G.fg.copy(alpha = 0.10f))
+                            HorizontalDivider(color = if (swiping) Color.Transparent else G.fg.copy(alpha = 0.10f))
                         }
                     }
                 }
@@ -1371,21 +1419,15 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     }
     deleteTarget?.let { memo ->
         val localOnly = memo.neverSync
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            containerColor = G.bg1.copy(alpha = 0.94f),
-            shape = Glass.card,
-            title = { Text("Delete note?") },
-            text = {
-                Text(if (localOnly) "Delete this local-only copy from this device? No server request will be made for the note."
-                    else "Delete this note? This action cannot be undone.")
-            },
-            confirmButton = {
-                TextButton(enabled = !busy, onClick = { deleteTarget = null; onDelete(memo) }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } }
+        GlassAlert(
+            title = "Delete note?",
+            message = if (localOnly) "Delete this local-only copy from this device? No server request will be made for the note."
+                else "Delete this note? This action cannot be undone.",
+            confirmText = "Delete",
+            destructive = true,
+            confirmEnabled = !busy,
+            onConfirm = { deleteTarget = null; onDelete(memo) },
+            onDismiss = { deleteTarget = null }
         )
     }
 }
@@ -1485,33 +1527,6 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     }
 }
 
-@Composable private fun AttachmentStrip(attachments: List<Attachment>, onClick: (Attachment) -> Unit) {
-    if (attachments.isEmpty()) return
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).glass(Glass.small).padding(vertical = 6.dp)) {
-        Text("Attachments · tap to open", color = G.gray, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            attachments.forEach { attachment ->
-                val mime = attachment.type.lowercase()
-                val kind = when {
-                    mime.startsWith("image/") -> "IMAGE"
-                    mime.startsWith("video/") -> "VIDEO"
-                    mime.startsWith("audio/") -> "AUDIO"
-                    else -> "FILE"
-                }
-                Box(
-                    modifier = Modifier.widthIn(max = 240.dp).glass(Glass.small, strength = 0.8f).clickable { onClick(attachment) }
-                ) {
-                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                        Text(kind, color = G.yellow, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                        Text(attachment.filename, color = G.fg, maxLines = 1)
-                        Text("${attachment.type} · ${formatAttachmentSize(attachment.size)}", color = G.gray, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                    }
-                }
-            }
-        }
-    }
-}
-
 internal fun formatAttachmentSize(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"
     bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
@@ -1585,6 +1600,8 @@ internal fun formatAttachmentSize(bytes: Long): String = when {
     media: MediaLoader,
     transfer: Transfer?,
     onUpload: (List<UploadItem>) -> Unit,
+    onRenameAttachment: (Attachment, String) -> Unit,
+    onDeleteAttachments: (List<Attachment>) -> Unit,
     onBack: () -> Unit,
     onSave: () -> Unit
 ) {
@@ -1680,7 +1697,7 @@ internal fun formatAttachmentSize(bytes: Long): String = when {
             },
             onSave = onSave
         )
-        AttachmentStrip(attachments, onAttachmentClick)
+        AttachmentStrip(attachments, onAttachmentClick, onRenameAttachment, onDeleteAttachments)
         transfer?.let { TransferBar(it, Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).glass(strength = 0.8f)) {
             if (editing) {
@@ -1703,12 +1720,10 @@ internal fun formatAttachmentSize(bytes: Long): String = when {
     }
     if (showHeadings) {
         val headings = blocks.withIndex().filter { it.value is Block.Heading }
-        AlertDialog(
-            onDismissRequest = { showHeadings = false },
-            containerColor = G.bg1.copy(alpha = 0.94f),
-            shape = Glass.card,
-            title = { Text("Headings", color = G.fg) },
-            text = {
+        GlassDialog(onDismissRequest = { showHeadings = false }) {
+            Text("Headings", color = G.fg, style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(10.dp))
+            run {
                 if (headings.isEmpty()) Text("No headings yet. Start a line with #.", color = G.fg4)
                 else LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     itemsIndexed(headings) { _, indexed ->
@@ -1730,8 +1745,9 @@ internal fun formatAttachmentSize(bytes: Long): String = when {
                         )
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { showHeadings = false }) { Text("Close", color = G.yellow) } }
-        )
+            }
+            Spacer(Modifier.height(14.dp))
+            GlassPillButton("Close", { showHeadings = false }, color = G.yellow, modifier = Modifier.align(Alignment.End))
+        }
     }
 }

@@ -50,7 +50,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import java.io.File
 import java.text.SimpleDateFormat
@@ -140,7 +139,7 @@ fun TransferBar(transfer: Transfer, modifier: Modifier = Modifier) {
     val done = transfer.done
     val known = total > 0
     val fraction = if (known) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
-    Column(modifier.fillMaxWidth().clip(Glass.card).background(Color.Black.copy(alpha = 0.35f)).glass(Glass.card).padding(horizontal = 14.dp, vertical = 10.dp)) {
+    Column(modifier.fillMaxWidth().glass(Glass.card, tint = G.bg1, strength = 1.2f).padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(if (transfer.upload) Icons.Filled.FileUpload else Icons.Filled.FileDownload, null, tint = G.yellow, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
@@ -161,13 +160,13 @@ fun TransferBar(transfer: Transfer, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SheetRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+internal fun SheetRow(icon: ImageVector, title: String, subtitle: String, tint: Color = G.yellow, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(Glass.small).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(42.dp).glass(Glass.pill, tint = G.yellow, strength = 1.2f), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = G.yellow, modifier = Modifier.size(22.dp))
+        Box(Modifier.size(42.dp).glass(Glass.pill, tint = tint, strength = 1.2f), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.width(12.dp))
         Column {
@@ -196,8 +195,8 @@ fun AddAttachmentDialog(onDismiss: () -> Unit, onPicked: (List<UploadItem>) -> U
         )
         return
     }
-    Dialog(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().clip(Glass.card).background(G.bg1.copy(alpha = 0.92f)).glass(Glass.card).padding(14.dp)) {
+    GlassDialog(onDismissRequest = onDismiss) {
+        run {
             Text("Add attachment", color = G.fg, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 10.dp, bottom = 8.dp))
             SheetRow(Icons.Filled.PhotoLibrary, "Photo or video", "Pick from your gallery") {
                 media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
@@ -205,7 +204,7 @@ fun AddAttachmentDialog(onDismiss: () -> Unit, onPicked: (List<UploadItem>) -> U
             SheetRow(Icons.Filled.AudioFile, "Audio file", "mp3, m4a, webm, wav…") { docs.launch(arrayOf("audio/*")) }
             SheetRow(Icons.Filled.Mic, "Record audio", "Use the microphone") { recording = true }
             SheetRow(Icons.Filled.AttachFile, "Any file", "PDF, documents, archives…") { docs.launch(arrayOf("*/*")) }
-            TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Cancel", color = G.yellow) }
+            GlassPillButton("Cancel", onDismiss, color = G.fg, tint = G.bg3, modifier = Modifier.align(Alignment.End))
         }
     }
 }
@@ -276,11 +275,8 @@ private fun RecorderDialog(onDismiss: () -> Unit, onRecorded: (UploadItem) -> Un
         0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "pulse"
     )
 
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            Modifier.fillMaxWidth().clip(Glass.card).background(G.bg1.copy(alpha = 0.92f)).glass(Glass.card).padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+    GlassDialog(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Record audio", color = G.fg, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(16.dp))
             when {
@@ -296,10 +292,10 @@ private fun RecorderDialog(onDismiss: () -> Unit, onRecorded: (UploadItem) -> Un
                 }
             }
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("Cancel", color = G.gray) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                GlassPillButton("Cancel", onDismiss, color = G.fg, tint = G.bg3)
                 if (granted && failure == null) {
-                    TextButton(onClick = {
+                    GlassPillButton("Attach", color = G.yellow, onClick = {
                         val r = state.recorder
                         val f = state.file
                         if (r != null && f != null) {
@@ -318,7 +314,7 @@ private fun RecorderDialog(onDismiss: () -> Unit, onRecorded: (UploadItem) -> Un
                                 failure = "Recording was too short. Try again."
                             }
                         }
-                    }) { Text("Attach", color = G.yellow) }
+                    })
                 }
             }
         }
