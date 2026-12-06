@@ -97,6 +97,9 @@ object G {
 
     /** Saved editor-toolbar order (tool ids). Empty means the default order. */
     var toolbarOrder by mutableStateOf<List<String>>(emptyList())
+
+    /** Tool ids the user switched off with the eye in Settings. They stay in the order list but are not shown in the editor toolbar. */
+    var hiddenTools by mutableStateOf<Set<String>>(emptySet())
 }
 
 private val shapes = Shapes(

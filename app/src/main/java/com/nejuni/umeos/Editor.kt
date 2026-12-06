@@ -183,6 +183,10 @@ internal fun orderedTools(): List<Tool> {
     return first + tools.filter { it !in first }
 }
 
+/** The tools the editor toolbar actually shows: saved order minus the ones hidden in Settings. */
+internal fun visibleTools(): List<Tool> =
+    orderedTools().filter { it.id !in G.hiddenTools }.ifEmpty { orderedTools().take(1) }
+
 @Composable
 internal fun ToolGlyph(t: Tool, tint: Color, size: Dp = 22.dp) {
     if (t.label != null) {
@@ -209,7 +213,7 @@ fun FormatBar(onEdit: ((TextFieldValue) -> TextFieldValue) -> Unit) {
             .glass(Glass.card, strength = 0.8f)
             .horizontalScroll(rememberScrollState())
     ) {
-        orderedTools().forEach { t ->
+        visibleTools().forEach { t ->
             Box(
                 Modifier
                     .width(48.dp)

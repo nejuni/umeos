@@ -11,19 +11,28 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,8 +40,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
@@ -42,12 +58,15 @@ object UiPrefs {
     private const val FILE = "umeos_ui"
     private const val KEY_GLASS = "glass_level"
     private const val KEY_ORDER = "toolbar_order"
+    private const val KEY_HIDDEN = "toolbar_hidden"
 
     fun load(context: Context) {
         val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         G.glassLevel = sp.getFloat(KEY_GLASS, G.GLASS_DEFAULT).coerceIn(0f, 2f)
         G.toolbarOrder = sp.getString(KEY_ORDER, null)
             ?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
+        G.hiddenTools = sp.getString(KEY_HIDDEN, null)
+            ?.split(",")?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
     }
 
     fun saveGlass(context: Context, level: Float) {
@@ -57,6 +76,12 @@ object UiPrefs {
     fun saveOrder(context: Context, ids: List<String>) {
         val edit = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
         if (ids.isEmpty()) edit.remove(KEY_ORDER) else edit.putString(KEY_ORDER, ids.joinToString(","))
+        edit.apply()
+    }
+
+    fun saveHidden(context: Context, ids: Set<String>) {
+        val edit = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+        if (ids.isEmpty()) edit.remove(KEY_HIDDEN) else edit.putString(KEY_HIDDEN, ids.joinToString(","))
         edit.apply()
     }
 }
@@ -117,43 +142,7 @@ fun SettingsContent(onBack: () -> Unit, onTheme: (Palette) -> Unit) {
         Text(if (toolbarOpen) "  ▴" else "  ▾", color = G.fg4, fontSize = 12.sp)
     })
     if (toolbarOpen) {
-        val list = orderedTools()
-        fun move(index: Int, delta: Int) {
-            val ids = list.map { it.id }.toMutableList()
-            val target = index + delta
-            if (target !in ids.indices) return
-            java.util.Collections.swap(ids, index, target)
-            G.toolbarOrder = ids
-            UiPrefs.saveOrder(context, ids)
-        }
-        Column(
-            Modifier.fillMaxWidth().clip(Glass.small)
-                .background(G.fg.copy(alpha = 0.05f))
-                .border(1.dp, G.fg.copy(alpha = 0.12f), Glass.small)
-        ) {
-            list.forEachIndexed { index, tool ->
-                Row(Modifier.fillMaxWidth().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { ToolGlyph(tool, G.fg, 20.dp) }
-                    Text(tool.name, color = G.fg, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f).padding(start = 8.dp))
-                    Text(
-                        "▲",
-                        color = if (index > 0) G.yellow else G.fg.copy(alpha = 0.25f),
-                        fontSize = 14.sp,
-                        modifier = Modifier.clickable(enabled = index > 0) { move(index, -1) }.padding(horizontal = 12.dp, vertical = 11.dp)
-                    )
-                    Text(
-                        "▼",
-                        color = if (index < list.lastIndex) G.yellow else G.fg.copy(alpha = 0.25f),
-                        fontSize = 14.sp,
-                        modifier = Modifier.clickable(enabled = index < list.lastIndex) { move(index, 1) }.padding(horizontal = 12.dp, vertical = 11.dp)
-                    )
-                }
-            }
-        }
-        SettingsPill(onClick = {
-            G.toolbarOrder = emptyList()
-            UiPrefs.saveOrder(context, emptyList())
-        }, content = { Text("Reset toolbar order", color = G.fg, fontSize = 13.sp) })
+        ToolbarOrderEditor()
     }
 
     val percent = (G.glassLevel * 100f).roundToInt()
@@ -183,4 +172,141 @@ fun SettingsContent(onBack: () -> Unit, onTheme: (Palette) -> Unit) {
         UiPrefs.saveGlass(context, G.GLASS_DEFAULT)
     }, content = { Text("Reset opacity to default (${(G.GLASS_DEFAULT * 100f).roundToInt()}%)", color = G.fg, fontSize = 13.sp) })
     Spacer(Modifier.size(4.dp))
+}
+
+private val TOOL_ROW_HEIGHT: Dp = 46.dp
+
+/**
+ * Option A: every tool is a glass row. Hold a row and drag it to reorder,
+ * tap the eye to show or hide that tool in the editor toolbar.
+ */
+@Composable
+private fun ToolbarOrderEditor() {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val rowPx = with(LocalDensity.current) { TOOL_ROW_HEIGHT.toPx() }
+    val byId = remember { tools.associateBy { it.id } }
+    val ids = remember { mutableStateListOf<String>().apply { addAll(orderedTools().map { it.id }) } }
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragY by remember { mutableFloatStateOf(0f) }
+
+    fun commitOrder() {
+        val order = ids.toList()
+        G.toolbarOrder = order
+        UiPrefs.saveOrder(context, order)
+    }
+
+    Column(
+        Modifier.fillMaxWidth().clip(Glass.small)
+            .background(G.fg.copy(alpha = 0.05f))
+            .border(1.dp, G.fg.copy(alpha = 0.12f), Glass.small)
+            .padding(6.dp)
+    ) {
+        Text(
+            "Hold a row to drag it. Tap the eye to show or hide.",
+            color = G.gray,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 6.dp)
+        )
+        ids.toList().forEach { id ->
+            val tool = byId[id] ?: return@forEach
+            key(id) {
+                val dragging = draggingId == id
+                val hidden = id in G.hiddenTools
+                val contentAlpha = if (hidden) 0.4f else 1f
+                Row(
+                    Modifier.fillMaxWidth().height(TOOL_ROW_HEIGHT)
+                        .zIndex(if (dragging) 1f else 0f)
+                        .graphicsLayer {
+                            translationY = if (dragging) dragY else 0f
+                            scaleX = if (dragging) 1.03f else 1f
+                            scaleY = if (dragging) 1.03f else 1f
+                        }
+                        .padding(vertical = 2.dp)
+                        .clip(Glass.small)
+                        .background(if (dragging) G.yellow.copy(alpha = 0.20f) else G.fg.copy(alpha = 0.06f))
+                        .border(1.dp, if (dragging) G.yellow else G.fg.copy(alpha = 0.12f), Glass.small),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .pointerInput(id) {
+                                fun finish() {
+                                    draggingId = null
+                                    dragY = 0f
+                                    commitOrder()
+                                }
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        draggingId = id
+                                        dragY = 0f
+                                    },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        dragY += amount.y
+                                        val current = ids.indexOf(id)
+                                        val target = (current + (dragY / rowPx).roundToInt()).coerceIn(0, ids.lastIndex)
+                                        if (target != current) {
+                                            ids.add(target, ids.removeAt(current))
+                                            dragY -= (target - current) * rowPx
+                                        }
+                                        val now = ids.indexOf(id)
+                                        dragY = dragY.coerceIn(-now * rowPx, (ids.lastIndex - now) * rowPx)
+                                    },
+                                    onDragEnd = { finish() },
+                                    onDragCancel = { finish() }
+                                )
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
+                            ToolGlyph(tool, G.fg.copy(alpha = contentAlpha), 20.dp)
+                        }
+                        Text(
+                            tool.name,
+                            color = G.fg.copy(alpha = contentAlpha),
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            Icons.Filled.DragHandle,
+                            contentDescription = "Drag to reorder",
+                            tint = if (dragging) G.yellow else G.fg.copy(alpha = 0.45f),
+                            modifier = Modifier.padding(end = 6.dp).size(20.dp)
+                        )
+                    }
+                    Box(
+                        Modifier.size(TOOL_ROW_HEIGHT).clip(Glass.small).clickable {
+                            val hiddenNow = G.hiddenTools
+                            val next = when {
+                                id in hiddenNow -> hiddenNow - id
+                                ids.count { it !in hiddenNow } <= 1 -> hiddenNow
+                                else -> hiddenNow + id
+                            }
+                            G.hiddenTools = next
+                            UiPrefs.saveHidden(context, next)
+                        },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (hidden) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = if (hidden) "Show ${tool.name}" else "Hide ${tool.name}",
+                            tint = if (hidden) G.fg.copy(alpha = 0.4f) else G.yellow,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+    SettingsPill(onClick = {
+        ids.clear()
+        ids.addAll(tools.map { it.id })
+        G.toolbarOrder = emptyList()
+        G.hiddenTools = emptySet()
+        UiPrefs.saveOrder(context, emptyList())
+        UiPrefs.saveHidden(context, emptySet())
+    }, content = { Text("Reset toolbar order", color = G.fg, fontSize = 13.sp) })
 }
