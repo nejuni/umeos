@@ -432,15 +432,30 @@ private class MemosApi(private val base: String, private val pat: String) {
         } while (token != null)
         results
     }
-    suspend fun downloadAttachment(attachment: Attachment, outputDir: File): File = withContext(Dispatchers.IO) {
-        if (!outputDir.exists() && !outputDir.mkdirs()) error("Cannot create attachment cache")
+    private fun attachmentUid(attachment: Attachment) =
+        attachment.name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9_-]"), "_")
+    private fun attachmentCacheFile(attachment: Attachment, outputDir: File): File {
         val safeName = attachment.filename.substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "attachment" }
-        val uid = attachment.name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { UUID.randomUUID().toString() }
-        val output = File(outputDir, "${uid}_$safeName")
-        val url = attachment.externalLink.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-            ?: (base.trimEnd('/') + "/file/attachments/$uid")
-        val request = Request.Builder().url(url).apply {
+        val uid = attachmentUid(attachment).ifBlank { "x" + attachment.filename.hashCode().toUInt() }
+        return File(outputDir, "${uid}_$safeName")
+    }
+    private fun attachmentUrl(attachment: Attachment): String =
+        attachment.externalLink.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+            ?: (base.trimEnd('/') + "/file/attachments/${attachmentUid(attachment)}")
+    /** Already-downloaded copy of the attachment, if it is complete. */
+    fun cachedAttachment(attachment: Attachment, outputDir: File): File? =
+        attachmentCacheFile(attachment, outputDir).takeIf { it.isFile && it.length() > 0 && (attachment.size <= 0 || it.length() == attachment.size) }
+    /** URL and headers for streaming straight from the server (video and audio start before the download ends). */
+    fun attachmentStream(attachment: Attachment): MediaStream = MediaStream(
+        attachmentUrl(attachment),
+        if (attachment.externalLink.isBlank()) mapOf("Authorization" to "Bearer $pat") else emptyMap()
+    )
+    suspend fun downloadAttachment(attachment: Attachment, outputDir: File): File = withContext(Dispatchers.IO) {
+        if (!outputDir.exists() && !outputDir.mkdirs()) error("Cannot create attachment cache")
+        cachedAttachment(attachment, outputDir)?.let { return@withContext it }
+        val output = attachmentCacheFile(attachment, outputDir)
+        val request = Request.Builder().url(attachmentUrl(attachment)).apply {
             if (attachment.externalLink.isBlank()) header("Authorization", "Bearer $pat")
         }.build()
         client.newCall(request).execute().use { response ->
@@ -747,24 +762,14 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                         }
                     }
                 ),
-                onAttachmentClick = { attachment ->
-                    run {
-                        val file = MemosApi(base, pat).downloadAttachment(attachment, File(context.cacheDir, "attachments"))
-                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                        val kind = attachment.type.lowercase()
-                        val isMedia = kind.startsWith("image/") || kind.startsWith("video/") || kind.startsWith("audio/")
-                        val intent = if (isMedia) Intent(Intent.ACTION_VIEW).setDataAndType(uri, kind)
-                            else Intent(Intent.ACTION_SEND).setType("*/*").putExtra(Intent.EXTRA_STREAM, uri)
-                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        intent.clipData = ClipData.newUri(context.contentResolver, attachment.filename, uri)
-                        val title = when {
-                            kind.startsWith("image/") -> "View image"
-                            kind.startsWith("video/") -> "Play video"
-                            kind.startsWith("audio/") -> "Play audio"
-                            else -> "Share file"
-                        }
-                        context.startActivity(Intent.createChooser(intent, title))
-                    }
+                media = remember(base, pat) {
+                    val api = MemosApi(base, pat)
+                    val dir = File(context.cacheDir, "attachments")
+                    MediaLoader(
+                        cached = { api.cachedAttachment(it, dir) },
+                        stream = { api.attachmentStream(it) },
+                        download = { api.downloadAttachment(it, dir) }
+                    )
                 },
                 onBack = { selected = null; error = "" },
                 onSave = {
@@ -1346,7 +1351,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
 @Composable private fun AttachmentStrip(attachments: List<Attachment>, onClick: (Attachment) -> Unit) {
     if (attachments.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).glass(Glass.small).padding(vertical = 6.dp)) {
-        Text("Attachments · tap to open", color = G.gray, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        Text("Attachments · tap to play or open", color = G.gray, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             attachments.forEach { attachment ->
                 val mime = attachment.type.lowercase()
@@ -1438,7 +1443,7 @@ private fun formatAttachmentSize(bytes: Long): String = when {
     error: String,
     attachments: List<Attachment>,
     comments: CommentsUi,
-    onAttachmentClick: (Attachment) -> Unit,
+    media: MediaLoader,
     onBack: () -> Unit,
     onSave: () -> Unit
 ) {
@@ -1450,6 +1455,25 @@ private fun formatAttachmentSize(bytes: Long): String = when {
     val coroutineScope = rememberCoroutineScope()
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var showHeadings by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    var viewerIndex by remember { mutableStateOf<Int?>(null) }
+    val playable = remember(attachments) { attachments.filter { mediaKindOf(it) != null } }
+    val openExternally: (Attachment) -> Unit = { attachment ->
+        coroutineScope.launch {
+            try {
+                val file = media.download(attachment)
+                openAttachmentExternally(context, attachment, file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Could not open attachment", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val onAttachmentClick: (Attachment) -> Unit = { attachment ->
+        val at = playable.indexOfFirst { it.name == attachment.name && it.filename == attachment.filename }
+        if (at >= 0) viewerIndex = at else openExternally(attachment)
+    }
     val parsed = remember(draft.text, G.palette) { Markdown.parseWithRanges(draft.text) }
     val blocks = parsed.first
     val blockLines = parsed.second
@@ -1528,6 +1552,9 @@ private fun formatAttachmentSize(bytes: Long): String = when {
         }
         if (editing) FormatBar { transform -> onDraft(draft, transform(draft)) }
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+    }
+    viewerIndex?.let { start ->
+        MediaViewer(playable, start, media, onExternal = openExternally, onClose = { viewerIndex = null })
     }
     if (showHeadings) {
         val headings = blocks.withIndex().filter { it.value is Block.Heading }
