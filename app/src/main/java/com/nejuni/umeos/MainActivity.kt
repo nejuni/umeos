@@ -31,6 +31,11 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -283,6 +288,46 @@ private class SecureSettings(context: android.content.Context) {
     fun clear() { prefs.edit().clear().apply() }
 }
 
+@Serializable private data class PinnedRecord(
+    val key: String,
+    val content: String,
+    val pinnedAt: String,
+    val createTime: String = "",
+    val visibility: String = "PRIVATE"
+)
+
+private fun memoKey(memo: Memo): String = memo.offlineId?.let { "offline:$it" } ?: memo.name
+
+private fun PinnedRecord.toMemo() = Memo(
+    name = key,
+    content = content,
+    snippet = content.lineSequence().firstOrNull { it.isNotBlank() }?.take(240).orEmpty(),
+    visibility = visibility,
+    createTime = createTime
+)
+
+/** Pinned copies live in app-private storage (filesDir/pinned_notes), never uploaded. */
+private class PinnedStore(context: android.content.Context) {
+    private val directory = File(context.filesDir, "pinned_notes")
+    private fun fileFor(key: String) = File(directory, key.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json")
+
+    suspend fun all(): List<PinnedRecord> = withContext(Dispatchers.IO) {
+        directory.listFiles { file -> file.extension == "json" }.orEmpty()
+            .mapNotNull { file -> runCatching { json.decodeFromString<PinnedRecord>(file.readText()) }.getOrNull() }
+            .sortedByDescending { it.pinnedAt }
+    }
+
+    suspend fun pin(record: PinnedRecord) = withContext(Dispatchers.IO) {
+        if (!directory.exists() && !directory.mkdirs()) error("Cannot create private pinned notes folder")
+        val file = fileFor(record.key)
+        val temp = File(directory, "${file.name}.tmp")
+        temp.writeText(json.encodeToString(record))
+        if (!temp.renameTo(file)) { temp.copyTo(file, overwrite = true); temp.delete() }
+    }
+
+    suspend fun unpin(key: String) = withContext(Dispatchers.IO) { fileFor(key).delete(); Unit }
+}
+
 private class MemosApi(private val base: String, private val pat: String) {
     private val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).writeTimeout(30, TimeUnit.SECONDS).build()
     private fun request(path: String, method: String = "GET", body: String? = null): String {
@@ -436,6 +481,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     val context = LocalContext.current
     val settings = remember { SecureSettings(context) }
     val offlineStore = remember { OfflineMemoStore(context) }
+    val pinnedStore = remember { PinnedStore(context) }
+    var pinned by remember { mutableStateOf<List<PinnedRecord>>(emptyList()) }
     val featureIndex = remember { PrivateFeatureIndex(context) }
     val cachedFeatureIndex = remember { featureIndex.read() }
     val saved = remember { settings.read() }
@@ -473,6 +520,9 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
             busy = true; error = ""
             try { action() } catch (e: Exception) { error = e.message ?: "Request failed" } finally { busy = false }
         }
+    }
+    LaunchedEffect(Unit) {
+        pinned = runCatching { pinnedStore.all() }.getOrDefault(emptyList())
     }
     LaunchedEffect(Unit) {
         val pending = offlineStore.all()
@@ -690,11 +740,34 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                                 error = ""
                             }
                         }
+                        val pinKey = current?.let { memoKey(it) }
+                        if (pinKey != null && pinned.any { it.key == pinKey }) {
+                            val old = pinned.first { it.key == pinKey }
+                            runCatching { pinnedStore.pin(old.copy(content = draft.text)) }
+                            pinned = pinnedStore.all()
+                        }
                     }
                 }
             )
             else -> MemoListScreen(
-                user = user!!, memos = memos, busy = busy, error = error,
+                user = user!!,
+                memos = if (offlineMode || localMode) memos + pinned.filter { p -> p.key.startsWith("memos/") && memos.none { memoKey(it) == p.key } }.map { it.toMemo() } else memos,
+                pinnedKeys = pinned.map { it.key }.toSet(),
+                onTogglePin = { memo ->
+                    scope.launch {
+                        val key = memoKey(memo)
+                        runCatching {
+                            if (pinned.any { it.key == key }) {
+                                pinnedStore.unpin(key)
+                                Toast.makeText(context, "Unpinned", Toast.LENGTH_SHORT).show()
+                            } else {
+                                pinnedStore.pin(PinnedRecord(key, memo.content, System.currentTimeMillis().toString(), memo.createTime, memo.visibility))
+                                Toast.makeText(context, "Saved on this device and pinned", Toast.LENGTH_SHORT).show()
+                            }
+                            pinned = pinnedStore.all()
+                        }.onFailure { Toast.makeText(context, "Pin failed: ${it.message}", Toast.LENGTH_LONG).show() }
+                    }
+                }, busy = busy, error = error,
                 searchQuery = searchQuery, onlineSearchResults = onlineSearchResults,
                 onlineSearchBusy = onlineSearchBusy, onlineSearchError = onlineSearchError,
                 onSearchQuery = { searchQuery = it },
@@ -753,6 +826,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                             memos = mergeMemos(api.list(), offlineStore.all())
                             if (searchQuery.isNotBlank()) onlineSearchResults = api.search(searchQuery)
                         }
+                        runCatching { pinnedStore.unpin(memoKey(memo)) }
+                        pinned = pinnedStore.all()
                     }
                 },
                 accountActionLabel = if (localMode || offlineMode) "Sign in" else "Sign out",
@@ -826,6 +901,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
 @Composable private fun MemoListScreen(
     user: User,
     memos: List<Memo>,
+    pinnedKeys: Set<String>,
+    onTogglePin: (Memo) -> Unit,
     busy: Boolean,
     error: String,
     offlineMode: Boolean,
@@ -853,7 +930,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val searchScope = rememberCoroutineScope()
-    val filteredMemos = remember(memos, searchQuery, onlineSearchResults, selectedDate, createdAtByMemo) {
+    val filteredMemos = remember(memos, searchQuery, onlineSearchResults, selectedDate, createdAtByMemo, pinnedKeys) {
         val query = searchQuery.trim()
         val candidates = (memos + onlineSearchResults.orEmpty()).distinctBy {
                 if (it.offlineOnly && it.name.startsWith("memos/")) it.name else it.offlineId ?: it.name
@@ -867,7 +944,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
             }
             val matchesDate = selectedDate == null || memoCreationDate(memo, createdAtByMemo) == selectedDate
             matchesText && matchesDate
-        }
+        }.sortedByDescending { memoKey(it) in pinnedKeys }
     }
     val datesWithMemos = remember(memos, createdAtByMemo) {
         (createdAtByMemo.values.mapNotNull { raw -> memoCreationDate(Memo(createTime = raw)) } +
@@ -917,7 +994,6 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                     Text("umeos", style = MaterialTheme.typography.headlineMedium, color = G.yellow)
                     Text(user.displayName.ifBlank { user.username }, color = G.fg4)
                 }
-                TextButton(onClick = onAccountAction) { Text(accountActionLabel, color = G.aqua) }
             }
             Spacer(Modifier.height(6.dp))
             selectedDate?.let { date ->
@@ -926,42 +1002,27 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                     TextButton(onClick = { selectedDate = null }) { Text("Clear") }
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(enabled = !busy, onClick = onRefresh) { Text("Refresh", color = if (busy) G.gray else G.yellow) }
-                if (searchOpen) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchQuery,
-                        modifier = Modifier.weight(1f).padding(start = 10.dp).focusRequester(searchFocusRequester),
-                        singleLine = true,
-                        shape = Glass.pill,
-                        colors = glassFieldColors(),
-                        placeholder = { Text("Search notes") },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                        trailingIcon = {
-                            IconButton(onClick = {
-                                onSearchQuery("")
-                                searchOpen = false
-                                keyboard?.hide()
-                                focusManager.clearFocus()
-                            }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Close search")
-                            }
+            if (searchOpen) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQuery,
+                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester),
+                    singleLine = true,
+                    shape = Glass.pill,
+                    colors = glassFieldColors(),
+                    placeholder = { Text("Search notes") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        IconButton(onClick = {
+                            onSearchQuery("")
+                            searchOpen = false
+                            keyboard?.hide()
+                            focusManager.clearFocus()
+                        }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close search")
                         }
-                    )
-                } else {
-                    Spacer(Modifier.weight(1f))
-                    IconButton(onClick = {
-                        searchOpen = true
-                        searchScope.launch {
-                            delay(100)
-                            runCatching { searchFocusRequester.requestFocus() }
-                            keyboard?.show()
-                        }
-                    }) {
-                        Icon(Icons.Filled.Search, contentDescription = "Search notes", tint = G.yellow)
                     }
-                }
+                )
             }
             if (searchQuery.isNotBlank()) Text("${filteredMemos.size} found", color = G.gray, modifier = Modifier.padding(top = 4.dp))
             if (onlineSearchBusy) Text("Searching server…", color = G.gray, modifier = Modifier.padding(top = 6.dp))
@@ -970,26 +1031,37 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = G.yellow, trackColor = G.fg.copy(alpha = 0.12f))
             Spacer(Modifier.height(12.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(0.dp), contentPadding = PaddingValues(bottom = 88.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(0.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
                 items(filteredMemos, key = { if (it.offlineOnly) "offline:${it.offlineId ?: it.name}" else "server:${it.name}" }) { memo ->
+                    val isPinned = memoKey(memo) in pinnedKeys
                     val dismissState = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
-                        if (value == SwipeToDismissBoxValue.EndToStart) {
-                            deleteTarget = memo
-                        }
+                        if (value == SwipeToDismissBoxValue.EndToStart) deleteTarget = memo
+                        else if (value == SwipeToDismissBoxValue.StartToEnd) onTogglePin(memo)
                         false
                     })
                     SwipeToDismissBox(
                         state = dismissState,
-                        enableDismissFromStartToEnd = false,
+                        enableDismissFromStartToEnd = true,
                         enableDismissFromEndToStart = true,
                         backgroundContent = {
-                            if (dismissState.dismissDirection != SwipeToDismissBoxValue.Settled) Row(
-                                Modifier.fillMaxSize().clip(Glass.card).background(G.red.copy(alpha = 0.16f)).padding(end = 22.dp),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                                Text(" Delete", color = MaterialTheme.colorScheme.error)
+                            when (dismissState.dismissDirection) {
+                                SwipeToDismissBoxValue.EndToStart -> Row(
+                                    Modifier.fillMaxSize().clip(Glass.card).background(G.red.copy(alpha = 0.16f)).padding(end = 22.dp),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                    Text(" Delete", color = MaterialTheme.colorScheme.error)
+                                }
+                                SwipeToDismissBoxValue.StartToEnd -> Row(
+                                    Modifier.fillMaxSize().clip(Glass.card).background(G.yellow.copy(alpha = 0.14f)).padding(start = 22.dp),
+                                    horizontalArrangement = Arrangement.Start,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Filled.PushPin, contentDescription = null, tint = G.yellow)
+                                    Text(if (isPinned) " Unpin" else " Pin", color = G.yellow)
+                                }
+                                else -> Unit
                             }
                         }
                     ) {
@@ -1004,7 +1076,10 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                                     memo.offlineOnly -> "Saved on this device · waiting to sync"
                                     else -> "${memo.visibility}  ·  ${memo.createTime}"
                                 }
-                                Text(status, style = MaterialTheme.typography.labelSmall, color = if (memo.offlineOnly) G.orange else G.gray)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (isPinned) Icon(Icons.Filled.PushPin, contentDescription = "Pinned", tint = G.yellow, modifier = Modifier.size(13.dp).padding(end = 3.dp))
+                                    Text(status, style = MaterialTheme.typography.labelSmall, color = if (memo.offlineOnly) G.orange else G.gray)
+                                }
                             }
                             HorizontalDivider(color = G.fg.copy(alpha = 0.10f))
                         }
@@ -1013,21 +1088,42 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                 if (filteredMemos.isEmpty()) item { Text(if (searchQuery.isBlank() && selectedDate == null) "No notes yet." else "No notes match this filter.", color = G.gray, modifier = Modifier.padding(16.dp)) }
             }
         }
-        FloatingActionButton(onClick = onNew, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp), shape = Glass.card, containerColor = G.yellow.copy(alpha = 0.92f), contentColor = G.bg0H,
-            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp)) {
-            Icon(Icons.Filled.Add, contentDescription = "New memo")
-        }
-        if (offlineMode) {
-            ExtendedFloatingActionButton(
-                onClick = onExport,
-                modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
-                shape = Glass.card,
-                containerColor = G.bg1.copy(alpha = 0.85f),
-                contentColor = G.yellow,
-                elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-                icon = { Icon(Icons.Filled.FileDownload, contentDescription = null) },
-                text = { Text("Export") }
-            )
+        Row(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
+                .glass(Glass.pill, strength = 1.5f).padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            IconButton(enabled = !busy, onClick = onRefresh) {
+                Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = if (busy) G.gray else G.fg)
+            }
+            IconButton(onClick = {
+                searchOpen = true
+                searchScope.launch {
+                    delay(100)
+                    runCatching { searchFocusRequester.requestFocus() }
+                    keyboard?.show()
+                }
+            }) {
+                Icon(Icons.Filled.Search, contentDescription = "Search notes", tint = G.fg)
+            }
+            if (offlineMode) {
+                IconButton(onClick = onExport) {
+                    Icon(Icons.Filled.FileDownload, contentDescription = "Export offline notes", tint = G.fg)
+                }
+            }
+            IconButton(onClick = onAccountAction) {
+                Icon(
+                    if (accountActionLabel == "Sign in") Icons.AutoMirrored.Filled.Login else Icons.AutoMirrored.Filled.Logout,
+                    contentDescription = accountActionLabel, tint = G.aqua
+                )
+            }
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(G.yellow.copy(alpha = 0.92f)).clickable { onNew() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = "New memo", tint = G.bg0H)
+            }
         }
     }
     }
@@ -1064,7 +1160,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
 ) {
     val monthName = month.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())
     Column(
-        Modifier.fillMaxSize().glass(Glass.card, tint = G.bg0H, strength = 1.9f)
+        Modifier.fillMaxSize().clip(Glass.card).background(G.bg0H).glass(Glass.card, strength = 0.9f)
             .verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
