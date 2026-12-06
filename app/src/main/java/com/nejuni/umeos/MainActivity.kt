@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -102,6 +103,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         G.palette = Themes.byId(getSharedPreferences("umeos_ui", MODE_PRIVATE).getString("theme", null))
+        UiPrefs.load(this)
         setContent {
             val palette = G.palette
             LaunchedEffect(palette) {
@@ -1168,13 +1170,16 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     onTagClick: (String) -> Unit,
     onTheme: (Palette) -> Unit
 ) {
-    var themeOpen by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
     val monthName = month.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())
     Column(
         Modifier.fillMaxSize().clip(Glass.card).background(G.bg0H).glass(Glass.card, strength = 0.9f)
             .verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+      if (settingsOpen) {
+        SettingsContent(onBack = { settingsOpen = false }, onTheme = onTheme)
+      } else {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text("$monthName ${month.year}", color = G.yellow, style = MaterialTheme.typography.titleMedium)
             Row {
@@ -1237,31 +1242,14 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
             Modifier.padding(top = 6.dp).clip(Glass.pill)
                 .background(G.fg.copy(alpha = 0.07f))
                 .border(1.dp, G.fg.copy(alpha = 0.14f), Glass.pill)
-                .clickable { themeOpen = !themeOpen }.padding(horizontal = 12.dp, vertical = 7.dp),
+                .clickable { settingsOpen = true }.padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Filled.Palette, contentDescription = null, tint = G.yellow, modifier = Modifier.size(16.dp))
-            Text("  Theme", color = G.fg, fontSize = 13.sp)
-            Text("  ${G.palette.name}", color = G.gray, fontSize = 12.sp)
-            Text(if (themeOpen) "  ▴" else "  ▾", color = G.fg4, fontSize = 12.sp)
+            Icon(Icons.Filled.Settings, contentDescription = null, tint = G.yellow, modifier = Modifier.size(16.dp))
+            Text("  Settings", color = G.fg, fontSize = 13.sp)
+            Text("  ›", color = G.fg4, fontSize = 14.sp)
         }
-        if (themeOpen) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Themes.all.forEach { theme ->
-                    val active = theme.id == G.palette.id
-                    Row(
-                        Modifier.clip(Glass.pill)
-                            .background(if (active) G.yellow.copy(alpha = 0.16f) else G.fg.copy(alpha = 0.07f))
-                            .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
-                            .clickable { onTheme(theme) }.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(Modifier.size(10.dp).clip(CircleShape).background(theme.yellow).border(1.dp, theme.fg.copy(alpha = 0.5f), CircleShape))
-                        Text(" ${theme.name}", color = if (active) G.yellow else G.fg, fontSize = 12.sp, maxLines = 1)
-                    }
-                }
-            }
-        }
+      }
     }
 }
 

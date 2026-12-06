@@ -86,6 +86,13 @@ object G {
     val orange get() = palette.orange
     val onAccent get() = palette.onAccent
     val sheen get() = palette.sheen
+
+    /** Glass frosting strength. 1f is the original look; the Settings slider scales it from 0 to 2. */
+    const val GLASS_DEFAULT = 1f
+    var glassLevel by mutableStateOf(GLASS_DEFAULT)
+
+    /** Saved editor-toolbar order (tool ids). Empty means the default order. */
+    var toolbarOrder by mutableStateOf<List<String>>(emptyList())
 }
 
 private val shapes = Shapes(

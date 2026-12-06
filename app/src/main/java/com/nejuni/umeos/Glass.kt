@@ -43,12 +43,17 @@ fun Modifier.glass(
     shape: Shape = Glass.card,
     tint: Color = G.bg1,
     strength: Float = 1f
-): Modifier = this
+): Modifier = glassScaled(shape, tint, strength * G.glassLevel)
+
+private fun Modifier.glassScaled(shape: Shape, tint: Color, strength: Float): Modifier = this
     .clip(shape)
     .background(tint.copy(alpha = (0.34f * strength).coerceIn(0f, 1f)))
     .background(
         Brush.verticalGradient(
-            listOf(G.sheen.copy(alpha = 0.07f * strength), G.sheen.copy(alpha = 0.015f * strength))
+            listOf(
+                G.sheen.copy(alpha = (0.07f * strength).coerceIn(0f, 1f)),
+                G.sheen.copy(alpha = (0.015f * strength).coerceIn(0f, 1f))
+            )
         )
     )
     .drawBehind {
@@ -56,7 +61,7 @@ fun Modifier.glass(
         if (size.width > inset * 2) {
             drawLine(
                 brush = Brush.horizontalGradient(
-                    listOf(Color.Transparent, G.sheen.copy(alpha = 0.22f * strength), Color.Transparent),
+                    listOf(Color.Transparent, G.sheen.copy(alpha = (0.22f * strength).coerceIn(0f, 1f)), Color.Transparent),
                     startX = inset, endX = size.width - inset
                 ),
                 start = Offset(inset, 0.75.dp.toPx()),

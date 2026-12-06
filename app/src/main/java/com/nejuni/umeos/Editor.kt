@@ -51,6 +51,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -142,33 +144,61 @@ fun EditorView(
     }
 }
 
-private class Tool(
+internal class Tool(
+    val id: String,
     val label: String?,
     val icon: ImageVector?,
     val desc: String,
     val res: Int? = null,
     val edit: (TextFieldValue) -> TextFieldValue
+) {
+    val name: String get() = desc.substringBefore(" (")
+}
+
+/** Default toolbar order. Users can reorder it from Settings. */
+internal val tools = listOf(
+    Tool("anchor", "U", null, "Link to heading (caret in label)") { Fmt.anchorLink(it) },
+    Tool("codeblock", null, null, "Code block", R.drawable.ic_code_slash) { Fmt.codeBlock(it) },
+    Tool("heading", null, null, "Heading (tap again for ##, ###...)", R.drawable.ic_heading_h) { Fmt.heading(it) },
+    Tool("inlinecode", null, Icons.Filled.Code, "Inline code") { Fmt.wrap(it, "`") },
+    Tool("todo", null, null, "To-do", R.drawable.ic_check_square) { Fmt.todo(it) },
+    Tool("divider", null, Icons.Filled.HorizontalRule, "Divider") { Fmt.rule(it) },
+    Tool("quote", null, Icons.Filled.FormatQuote, "Quote") { Fmt.quote(it) },
+    Tool("numbered", null, Icons.Filled.FormatListNumbered, "Numbered list") { Fmt.numbered(it) },
+    Tool("bullet", "-", null, "Bullet list") { Fmt.bullet(it) },
+    Tool("bold", null, Icons.Filled.FormatBold, "Bold") { Fmt.wrap(it, "**") },
+    Tool("italic", null, Icons.Filled.FormatItalic, "Italic") { Fmt.wrap(it, "*") },
+    Tool("strike", null, Icons.Filled.StrikethroughS, "Strikethrough") { Fmt.wrap(it, "~~") },
+    Tool("link", null, Icons.Filled.Link, "Link") { Fmt.link(it) },
+    Tool("image", null, Icons.Filled.Image, "Image") { Fmt.link(it, image = true) },
+    Tool("table", null, Icons.Filled.TableChart, "Table") { Fmt.table(it) },
+    Tool("indent", null, Icons.Filled.FormatIndentIncrease, "Indent") { Fmt.indent(it) },
+    Tool("outdent", null, Icons.Filled.FormatIndentDecrease, "Outdent") { Fmt.outdent(it) }
 )
 
-private val tools = listOf(
-    Tool("U", null, "Link to heading (caret in label)") { Fmt.anchorLink(it) },
-    Tool(null, null, "Code block", R.drawable.ic_code_slash) { Fmt.codeBlock(it) },
-    Tool(null, null, "Heading (tap again for ##, ###...)", R.drawable.ic_heading_h) { Fmt.heading(it) },
-    Tool(null, Icons.Filled.Code, "Inline code") { Fmt.wrap(it, "`") },
-    Tool(null, null, "To-do", R.drawable.ic_check_square) { Fmt.todo(it) },
-    Tool(null, Icons.Filled.HorizontalRule, "Divider") { Fmt.rule(it) },
-    Tool(null, Icons.Filled.FormatQuote, "Quote") { Fmt.quote(it) },
-    Tool(null, Icons.Filled.FormatListNumbered, "Numbered list") { Fmt.numbered(it) },
-    Tool("-", null, "Bullet list") { Fmt.bullet(it) },
-    Tool(null, Icons.Filled.FormatBold, "Bold") { Fmt.wrap(it, "**") },
-    Tool(null, Icons.Filled.FormatItalic, "Italic") { Fmt.wrap(it, "*") },
-    Tool(null, Icons.Filled.StrikethroughS, "Strikethrough") { Fmt.wrap(it, "~~") },
-    Tool(null, Icons.Filled.Link, "Link") { Fmt.link(it) },
-    Tool(null, Icons.Filled.Image, "Image") { Fmt.link(it, image = true) },
-    Tool(null, Icons.Filled.TableChart, "Table") { Fmt.table(it) },
-    Tool(null, Icons.Filled.FormatIndentIncrease, "Indent") { Fmt.indent(it) },
-    Tool(null, Icons.Filled.FormatIndentDecrease, "Outdent") { Fmt.outdent(it) }
-)
+/** Tools in the user's saved order; anything not listed (for example a newly added tool) is appended. */
+internal fun orderedTools(): List<Tool> {
+    val byId = tools.associateBy { it.id }
+    val first = G.toolbarOrder.mapNotNull { byId[it] }.distinct()
+    return first + tools.filter { it !in first }
+}
+
+@Composable
+internal fun ToolGlyph(t: Tool, tint: Color, size: Dp = 22.dp) {
+    if (t.label != null) {
+        Text(
+            t.label,
+            color = tint,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace
+        )
+    } else if (t.icon != null) {
+        Icon(t.icon, t.desc, tint = tint, modifier = Modifier.size(size))
+    } else if (t.res != null) {
+        Icon(painter = painterResource(t.res), contentDescription = t.desc, tint = tint, modifier = Modifier.size(size))
+    }
+}
 
 @Composable
 fun FormatBar(onEdit: ((TextFieldValue) -> TextFieldValue) -> Unit) {
@@ -179,7 +209,7 @@ fun FormatBar(onEdit: ((TextFieldValue) -> TextFieldValue) -> Unit) {
             .glass(Glass.card, strength = 0.8f)
             .horizontalScroll(rememberScrollState())
     ) {
-        tools.forEach { t ->
+        orderedTools().forEach { t ->
             Box(
                 Modifier
                     .width(48.dp)
@@ -187,19 +217,7 @@ fun FormatBar(onEdit: ((TextFieldValue) -> TextFieldValue) -> Unit) {
                     .clickable { onEdit(t.edit) },
                 contentAlignment = Alignment.Center
             ) {
-                if (t.label != null) {
-                    Text(
-                        t.label,
-                        color = G.fg,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
-                    )
-                } else if (t.icon != null) {
-                    Icon(t.icon, t.desc, tint = G.fg, modifier = Modifier.size(22.dp))
-                } else if (t.res != null) {
-                    Icon(painter = painterResource(t.res), contentDescription = t.desc, tint = G.fg, modifier = Modifier.size(22.dp))
-                }
+                ToolGlyph(t, G.fg)
             }
         }
     }
