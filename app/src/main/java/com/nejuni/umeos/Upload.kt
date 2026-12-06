@@ -31,10 +31,10 @@ import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -110,14 +111,12 @@ fun LiquidProgress(fraction: Float, indeterminate: Boolean, modifier: Modifier =
                 val x1 = (start + fillW).coerceAtMost(w)
                 if (x1 - x0 > 1f) {
                     val corner = CornerRadius(h / 2f)
-                    // Clear frosted body, tinted only by the theme's foreground colour.
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             listOf(G.fg.copy(alpha = 0.28f), G.fg.copy(alpha = 0.10f))
                         ),
                         topLeft = Offset(x0, 0f), size = Size(x1 - x0, h), cornerRadius = corner
                     )
-                    // Glass rim.
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             listOf(G.fg.copy(alpha = 0.55f), G.fg.copy(alpha = 0.12f))
@@ -125,14 +124,12 @@ fun LiquidProgress(fraction: Float, indeterminate: Boolean, modifier: Modifier =
                         topLeft = Offset(x0 + 0.5f, 0.5f), size = Size(x1 - x0 - 1f, h - 1f), cornerRadius = corner,
                         style = Stroke(width = 1.dp.toPx())
                     )
-                    // Specular highlight.
                     drawRoundRect(
                         color = G.fg.copy(alpha = 0.30f),
                         topLeft = Offset(x0 + h * 0.4f, h * 0.15f),
                         size = Size((x1 - x0 - h * 0.8f).coerceAtLeast(0f), h * 0.26f),
                         cornerRadius = CornerRadius(h * 0.13f)
                     )
-                    // Moving sheen.
                     val sx = x0 + (x1 - x0) * phase
                     drawRoundRect(
                         brush = Brush.horizontalGradient(
@@ -190,9 +187,14 @@ internal fun SheetRow(icon: ImageVector, title: String, subtitle: String, tint: 
     }
 }
 
-/** "Add attachment" glass menu: photo/video, audio file, any file, or record audio. */
+/** "Add attachment" glass menu: photo/video, audio file, any file, or record audio (with optional AI transcription). */
 @Composable
-fun AddAttachmentDialog(onDismiss: () -> Unit, onPicked: (List<UploadItem>) -> Unit) {
+fun AddAttachmentDialog(
+    onDismiss: () -> Unit,
+    onPicked: (List<UploadItem>) -> Unit,
+    onTranscribe: (suspend (File) -> String)? = null,
+    onTranscribedText: ((String) -> Unit)? = null
+) {
     val context = LocalContext.current
     var recording by remember { mutableStateOf(false) }
     val handle: (List<Uri>) -> Unit = { uris ->
@@ -205,7 +207,12 @@ fun AddAttachmentDialog(onDismiss: () -> Unit, onPicked: (List<UploadItem>) -> U
     if (recording) {
         RecorderDialog(
             onDismiss = onDismiss,
-            onRecorded = { onPicked(listOf(it)); onDismiss() }
+            onRecorded = { onPicked(listOf(it)); onDismiss() },
+            onTranscribe = onTranscribe,
+            onTranscribedText = { text ->
+                onTranscribedText?.invoke(text)
+                onDismiss()
+            }
         )
         return
     }
@@ -216,7 +223,7 @@ fun AddAttachmentDialog(onDismiss: () -> Unit, onPicked: (List<UploadItem>) -> U
                 media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             }
             SheetRow(Icons.Filled.AudioFile, "Audio file", "mp3, m4a, webm, wav…") { docs.launch(arrayOf("audio/*")) }
-            SheetRow(Icons.Filled.Mic, "Record audio", "Use the microphone") { recording = true }
+            SheetRow(Icons.Filled.Mic, "Record audio", if (onTranscribe != null) "Record or transcribe to text" else "Use the microphone") { recording = true }
             SheetRow(Icons.Filled.AttachFile, "Any file", "PDF, documents, archives…") { docs.launch(arrayOf("*/*")) }
             GlassPillButton("Cancel", onDismiss, color = G.fg, tint = G.bg3, modifier = Modifier.align(Alignment.End))
         }
@@ -234,13 +241,20 @@ private fun mmss(ms: Long): String {
     return "%d:%02d".format(s / 60, s % 60)
 }
 
-/** Records microphone audio to an m4a file and hands it back as an [UploadItem]. */
+/** Records microphone audio to an m4a file and hands it back as an [UploadItem] or transcribes it. */
 @Composable
-private fun RecorderDialog(onDismiss: () -> Unit, onRecorded: (UploadItem) -> Unit) {
+private fun RecorderDialog(
+    onDismiss: () -> Unit,
+    onRecorded: (UploadItem) -> Unit,
+    onTranscribe: (suspend (File) -> String)? = null,
+    onTranscribedText: ((String) -> Unit)? = null
+) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) }
     var denied by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
+    var transcribing by remember { mutableStateOf(false) }
     var elapsed by remember { mutableLongStateOf(0L) }
     val state = remember { RecState() }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> granted = ok; denied = !ok }
@@ -272,10 +286,9 @@ private fun RecorderDialog(onDismiss: () -> Unit, onRecorded: (UploadItem) -> Un
             }
         }
         onDispose {
-            // Still recording when the dialog closes: discard.
             state.recorder?.let { r -> runCatching { r.stop() }; runCatching { r.release() } }
             state.recorder = null
-            state.file?.takeIf { it.exists() && !it.name.startsWith("done_") }?.let { f -> if (state.file != null) f.delete() }
+            state.file?.takeIf { it.exists() && !it.name.startsWith("done_") }?.let { f -> f.delete() }
         }
     }
     LaunchedEffect(granted, failure) {
@@ -289,12 +302,32 @@ private fun RecorderDialog(onDismiss: () -> Unit, onRecorded: (UploadItem) -> Un
         0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "pulse"
     )
 
+    fun finishRecording(): File? {
+        val r = state.recorder ?: return null
+        val f = state.file ?: return null
+        val ok = runCatching { r.stop() }.isSuccess
+        runCatching { r.release() }
+        state.recorder = null
+        return if (ok && f.length() > 0) {
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val named = File(f.parentFile, "done_recording-$stamp.m4a")
+            if (f.renameTo(named)) state.file = named
+            state.file ?: f
+        } else {
+            f.delete()
+            state.file = null
+            failure = "Recording was too short. Try again."
+            null
+        }
+    }
+
     GlassDialog(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Record audio", color = G.fg, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(16.dp))
             when {
                 failure != null -> Text(failure!!, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                transcribing -> Text("Transcribing audio…", color = G.yellow, textAlign = TextAlign.Center)
                 denied -> Text("Microphone permission was denied. Allow it in system settings to record.", color = G.fg4, textAlign = TextAlign.Center)
                 !granted -> Text("Waiting for microphone permission…", color = G.fg4, textAlign = TextAlign.Center)
                 else -> {
@@ -306,28 +339,30 @@ private fun RecorderDialog(onDismiss: () -> Unit, onRecorded: (UploadItem) -> Un
                 }
             }
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
-                GlassPillButton("Cancel", onDismiss, color = G.fg, tint = G.bg3)
-                if (granted && failure == null) {
-                    GlassPillButton("Attach", color = G.yellow, onClick = {
-                        val r = state.recorder
-                        val f = state.file
-                        if (r != null && f != null) {
-                            val ok = runCatching { r.stop() }.isSuccess
-                            runCatching { r.release() }
-                            state.recorder = null
-                            if (ok && f.length() > 0) {
-                                val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-                                val named = File(f.parentFile, "done_recording-$stamp.m4a")
-                                if (f.renameTo(named)) state.file = named
-                                val final = state.file ?: f
-                                onRecorded(UploadItem(Uri.fromFile(final), "recording-$stamp.m4a", "audio/mp4", final.length()))
-                            } else {
-                                f.delete()
-                                state.file = null
-                                failure = "Recording was too short. Try again."
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                GlassPillButton("Cancel", onDismiss, color = G.fg, tint = G.bg3, enabled = !transcribing)
+                if (granted && failure == null && !transcribing) {
+                    if (onTranscribe != null && onTranscribedText != null) {
+                        GlassPillButton("Transcribe", icon = Icons.Filled.TextFields, color = G.aqua, onClick = {
+                            val final = finishRecording() ?: return@GlassPillButton
+                            transcribing = true
+                            scope.launch {
+                                runCatching { onTranscribe(final) }
+                                    .onSuccess { text ->
+                                        final.delete()
+                                        onTranscribedText(text)
+                                    }
+                                    .onFailure { err ->
+                                        transcribing = false
+                                        failure = friendlyMessage(err)
+                                    }
                             }
-                        }
+                        })
+                    }
+                    GlassPillButton("Attach", color = G.yellow, onClick = {
+                        val final = finishRecording() ?: return@GlassPillButton
+                        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                        onRecorded(UploadItem(Uri.fromFile(final), "recording-$stamp.m4a", "audio/mp4", final.length()))
                     })
                 }
             }

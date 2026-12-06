@@ -1,9 +1,12 @@
 package com.nejuni.umeos
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +14,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -18,12 +23,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,9 +54,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
@@ -47,21 +68,79 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
+internal fun attachmentKindIcon(kind: AttachmentKind): ImageVector = when (kind) {
+    AttachmentKind.IMAGE -> Icons.Filled.Image
+    AttachmentKind.VIDEO -> Icons.Filled.VideoFile
+    AttachmentKind.AUDIO -> Icons.Filled.AudioFile
+    AttachmentKind.PDF -> Icons.Filled.PictureAsPdf
+    AttachmentKind.TEXT -> Icons.Filled.Description
+    AttachmentKind.ARCHIVE -> Icons.Filled.FolderZip
+    AttachmentKind.CODE -> Icons.Filled.Code
+    AttachmentKind.SPREADSHEET -> Icons.Filled.TableChart
+    AttachmentKind.DOCUMENT -> Icons.Filled.Article
+    AttachmentKind.OTHER -> Icons.Filled.InsertDriveFile
+}
+
+@Composable
+internal fun AttachmentThumbnailBox(
+    attachment: Attachment,
+    media: MediaLoader,
+    modifier: Modifier = Modifier
+) {
+    var thumb by remember(attachment.name) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(attachment.name) {
+        thumb = runCatching { media.thumbnail(attachment) }.getOrNull()
+    }
+    Box(
+        modifier.clip(RoundedCornerShape(10.dp)).background(G.bg0H.copy(alpha = 0.55f)),
+        contentAlignment = Alignment.Center
+    ) {
+        val bmp = thumb
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = attachment.filename,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(Icons.Filled.Image, null, tint = G.yellow.copy(alpha = 0.7f), modifier = Modifier.size(24.dp))
+        }
+        if (attachment.isMotionPhoto()) {
+            Text(
+                "LIVE",
+                color = G.onAccent,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(G.yellow.copy(alpha = 0.9f))
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            )
+        }
+    }
+}
+
 /**
- * The attachment chips shown above the note, in both edit and preview mode.
+ * The attachment strip & optional photo grid shown above the note, in both edit and preview mode.
  *
  * - Tap opens the attachment (or toggles it while selecting).
- * - Long press opens a glass menu: rename, delete, or select several to delete in one go.
+ * - Long press opens a glass menu: rename, delete, insert markdown link, or select several.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AttachmentStrip(
     attachments: List<Attachment>,
+    media: MediaLoader,
     onClick: (Attachment) -> Unit,
     onRename: (Attachment, String) -> Unit,
-    onDelete: (List<Attachment>) -> Unit
+    onDelete: (List<Attachment>) -> Unit,
+    onInsertMarkdown: ((Attachment) -> Unit)? = null
 ) {
     if (attachments.isEmpty()) return
     val haptic = LocalHapticFeedback.current
@@ -70,14 +149,15 @@ internal fun AttachmentStrip(
     var deleting by remember { mutableStateOf<List<Attachment>?>(null) }
     var selecting by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showPhotoGrid by remember { mutableStateOf(false) }
 
-    // Drop selections whose attachment is gone (after a delete or a refresh).
     LaunchedEffect(attachments) {
         picked = picked.filter { name -> attachments.any { it.name == name } }.toSet()
     }
     BackHandler(enabled = selecting) { selecting = false; picked = emptySet() }
 
     val chosen = attachments.filter { it.name in picked }
+    val imageAttachments = remember(attachments) { attachments.filter { it.kind() == AttachmentKind.IMAGE } }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).glass(Glass.small).padding(vertical = 6.dp)) {
         if (selecting) {
@@ -106,26 +186,64 @@ internal fun AttachmentStrip(
                 )
             }
         } else {
-            Text(
-                "Attachments · tap to open · hold for options", color = G.gray, style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Attachments (${attachments.size}) · tap to open · hold for options",
+                    color = G.gray,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                if (imageAttachments.size >= 2) {
+                    IconButton(onClick = { showPhotoGrid = !showPhotoGrid }, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            Icons.Filled.GridView,
+                            "Toggle photo grid",
+                            tint = if (showPhotoGrid) G.yellow else G.fg4,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
         }
+
+        if (showPhotoGrid && imageAttachments.isNotEmpty() && !selecting) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                imageAttachments.chunked(3).forEach { rowItems ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        rowItems.forEach { att ->
+                            AttachmentThumbnailBox(
+                                attachment = att,
+                                media = media,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1f)
+                                    .combinedClickable(
+                                        onClick = { onClick(att) },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            menuFor = att
+                                        }
+                                    )
+                            )
+                        }
+                        repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             attachments.forEach { attachment ->
-                val mime = attachment.type.lowercase()
-                val kind = when {
-                    mime.startsWith("image/") -> "IMAGE"
-                    mime.startsWith("video/") -> "VIDEO"
-                    mime.startsWith("audio/") -> "AUDIO"
-                    else -> "FILE"
-                }
+                val kind = attachment.kind()
                 val isPicked = attachment.name in picked
                 Box(
-                    modifier = Modifier.widthIn(max = 240.dp)
+                    modifier = Modifier.widthIn(max = 260.dp)
                         .glass(Glass.small, tint = G.bg1, strength = 0.8f)
                         .then(
                             if (isPicked) Modifier
@@ -147,7 +265,7 @@ internal fun AttachmentStrip(
                             }
                         )
                 ) {
-                    Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (selecting) {
                             Icon(
                                 Icons.Filled.CheckCircle, null,
@@ -155,9 +273,25 @@ internal fun AttachmentStrip(
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(Modifier.width(8.dp))
+                        } else if (kind == AttachmentKind.IMAGE) {
+                            AttachmentThumbnailBox(attachment, media, Modifier.size(44.dp))
+                            Spacer(Modifier.width(10.dp))
+                        } else {
+                            Box(
+                                Modifier.size(38.dp).glass(Glass.small, tint = G.yellow, strength = 0.6f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(attachmentKindIcon(kind), null, tint = G.yellow, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(Modifier.width(10.dp))
                         }
                         Column {
-                            Text(kind, color = G.yellow, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(kind.name, color = G.yellow, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                if (attachment.isMotionPhoto()) {
+                                    Text("LIVE", color = G.aqua, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                }
+                            }
                             Text(attachment.filename, color = G.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 "${attachment.type} · ${formatAttachmentSize(attachment.size)}",
@@ -181,6 +315,12 @@ internal fun AttachmentStrip(
                 "${target.type} · ${formatAttachmentSize(target.size)}", color = G.gray,
                 style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 10.dp, bottom = 8.dp)
             )
+            if (onInsertMarkdown != null) {
+                SheetRow(Icons.Filled.Image, "Insert link into note", "Embed ![](file/attachments/…)") {
+                    menuFor = null
+                    onInsertMarkdown(target)
+                }
+            }
             SheetRow(Icons.Filled.Edit, "Rename", "Change the file name") { menuFor = null; renaming = target }
             SheetRow(Icons.Filled.Delete, "Delete", "Remove this attachment", tint = G.red) { menuFor = null; deleting = listOf(target) }
             SheetRow(Icons.Filled.CheckCircle, "Select several", "Pick more to delete together") {
@@ -209,7 +349,7 @@ internal fun AttachmentStrip(
         GlassAlert(
             title = if (one) "Delete attachment?" else "Delete ${doomed.size} attachments?",
             message = if (one) "“${doomed.first().filename}” will be removed from the server. This action cannot be undone."
-                else "These ${doomed.size} files will be removed from the server. This action cannot be undone.",
+            else "These ${doomed.size} files will be removed from the server. This action cannot be undone.",
             confirmText = "Delete",
             destructive = true,
             onConfirm = {

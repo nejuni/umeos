@@ -1,59 +1,68 @@
 package com.nejuni.umeos
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DataUsage
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.Webhook
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.zIndex
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** Saves and restores the UI options that live in the Settings panel. */
@@ -90,38 +99,706 @@ object UiPrefs {
 }
 
 @Composable
-private fun SettingsPill(content: @Composable () -> Unit, onClick: () -> Unit) {
+private fun SettingsPill(
+    icon: ImageVector? = null,
+    title: String,
+    subtitle: String = "",
+    expanded: Boolean? = null,
+    onClick: () -> Unit
+) {
     Row(
-        Modifier.clip(Glass.pill)
+        Modifier.fillMaxWidth()
+            .clip(Glass.pill)
             .background(G.fg.copy(alpha = 0.07f))
             .border(1.dp, G.fg.copy(alpha = 0.14f), Glass.pill)
-            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
-    ) { content() }
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = G.yellow, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(title, color = G.fg, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (subtitle.isNotBlank()) {
+            Text(subtitle, color = G.gray, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(end = 6.dp))
+        }
+        if (expanded != null) {
+            Text(if (expanded) "▴" else "▾", color = G.fg4, fontSize = 12.sp)
+        }
+    }
 }
 
-/** The whole sidebar content while Settings is open: theme, toolbar order and glass opacity. */
+/**
+ * The complete Settings pane in the sidebar: account, usage/quota, Memos preferences, tag rules,
+ * PATs, linked identities, notifications/invitations, spaces, saved views, webhooks, attachments,
+ * import/export/shares, live SSE/polling, server info & admin, plus theme, toolbar and glass opacity.
+ */
+@Suppress("DEPRECATION")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsContent(onBack: () -> Unit, onTheme: (Palette) -> Unit) {
+internal fun SettingsContent(
+    user: User?,
+    baseUrl: String,
+    api: MemosApi?,
+    media: MediaLoader?,
+    localMode: Boolean,
+    offlineMode: Boolean,
+    generalSetting: GeneralUserSetting,
+    tagsSetting: TagsSetting,
+    tagCounts: Map<String, Int>,
+    spaces: List<Space>,
+    memoViews: List<MemoView>,
+    sseEnabled: Boolean,
+    sseConnected: Boolean,
+    pollingFallback: Boolean,
+    autoInsertAttachmentMd: Boolean,
+    onBack: () -> Unit,
+    onTheme: (Palette) -> Unit,
+    onUserUpdated: (User) -> Unit,
+    onGeneralSettingUpdated: (GeneralUserSetting) -> Unit,
+    onTagsSettingUpdated: (TagsSetting) -> Unit,
+    onSpacesUpdated: (List<Space>) -> Unit,
+    onViewsUpdated: (List<MemoView>) -> Unit,
+    onApplyView: (MemoView) -> Unit,
+    onSelectTag: (String) -> Unit,
+    onOpenMemoName: (String) -> Unit,
+    onOpenSharedToken: (String) -> Unit,
+    onExportOffline: () -> Unit,
+    onRefreshAll: () -> Unit,
+    onToggleSse: (Boolean) -> Unit,
+    onTogglePolling: (Boolean) -> Unit,
+    onToggleAutoInsertMd: (Boolean) -> Unit,
+    onStartLinkSso: (IdentityProvider, PendingOAuthState) -> Unit,
+    onSignOut: (revokePatName: String?) -> Unit
+) {
     val context = LocalContext.current
-    var themeOpen by remember { mutableStateOf(false) }
-    var toolbarOpen by remember { mutableStateOf(false) }
+    val clip = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val online = api != null && user != null && !localMode && !offlineMode
+
+    var openSection by remember { mutableStateOf<String?>(null) }
+    fun toggle(key: String) { openSection = if (openSection == key) null else key }
+
+    var showTagRulesDialog by remember { mutableStateOf(false) }
+    var showTagCloudDialog by remember { mutableStateOf(false) }
+    var showSpacesDialog by remember { mutableStateOf(false) }
+    var showAttachmentsDialog by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    var showAdminDialog by remember { mutableStateOf(false) }
 
     Text(
-        "Settings",
+        "‹ Settings",
         color = G.yellow,
         style = MaterialTheme.typography.titleMedium,
         modifier = Modifier.fillMaxWidth().clip(Glass.small).clickable(onClick = onBack).padding(vertical = 6.dp)
     )
 
-    SettingsPill(onClick = { themeOpen = !themeOpen }, content = {
-        Icon(Icons.Filled.Palette, contentDescription = null, tint = G.yellow, modifier = Modifier.size(16.dp))
-        Text("  Theme", color = G.fg, fontSize = 13.sp)
-        Text("  ${G.palette.name}", color = G.gray, fontSize = 12.sp)
-        Text(if (themeOpen) "  ▴" else "  ▾", color = G.fg4, fontSize = 12.sp)
-    })
-    if (themeOpen) {
+    // 1. Account & Profile
+    if (user != null) {
+        SettingsPill(
+            icon = Icons.Filled.AccountCircle,
+            title = "Account",
+            subtitle = user.displayName.ifBlank { user.username },
+            expanded = openSection == "account",
+            onClick = { toggle("account") }
+        )
+        if (openSection == "account") {
+            var disp by remember(user) { mutableStateOf(user.displayName) }
+            var email by remember(user) { mutableStateOf(user.email) }
+            var desc by remember(user) { mutableStateOf(user.description) }
+            var newPass by remember { mutableStateOf("") }
+            var msg by remember { mutableStateOf("") }
+            var err by remember { mutableStateOf("") }
+            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("@${user.username} · ${user.role} · ${user.state}", color = G.aqua, fontSize = 12.sp)
+                if (user.createTime.isNotBlank()) Text("Joined ${user.createTime.take(10)}", color = G.gray, fontSize = 11.sp)
+                if (online) {
+                    OutlinedTextField(disp, { disp = it }, label = { Text("Display name") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(desc, { desc = it }, label = { Text("Bio / description") }, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(newPass, { newPass = it }, label = { Text("New password (optional)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+                    if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                    if (msg.isNotBlank()) Text(msg, color = G.green, fontSize = 11.sp)
+                    GlassPillButton("Save profile", {
+                        scope.launch {
+                            err = ""; msg = ""
+                            runCatching {
+                                val updated = api!!.updateUser(
+                                    username = user.username,
+                                    displayName = disp.trim(),
+                                    email = email.trim(),
+                                    description = desc.trim(),
+                                    password = newPass.takeIf { it.isNotBlank() }
+                                )
+                                newPass = ""
+                                onUserUpdated(updated)
+                                msg = "Profile saved."
+                            }.onFailure { err = friendlyMessage(it) }
+                        }
+                    }, color = G.yellow)
+                }
+                GlassPillButton("Sign out", { onSignOut(null) }, color = G.red)
+            }
+        }
+    }
+
+    // 2. Usage, Quota & Stats
+    if (online) {
+        SettingsPill(
+            icon = Icons.Filled.DataUsage,
+            title = "Usage & stats",
+            expanded = openSection == "usage",
+            onClick = { toggle("usage") }
+        )
+        if (openSection == "usage") {
+            var usage by remember { mutableStateOf<UserUsage?>(null) }
+            var stats by remember { mutableStateOf<UserStats?>(null) }
+            var err by remember { mutableStateOf("") }
+            LaunchedEffect(Unit) {
+                runCatching {
+                    usage = runCatching { api!!.getUserUsage(user!!.username) }.getOrNull()
+                    stats = api!!.getUserStats(user!!.username, "parent == null")
+                }.onFailure { err = friendlyMessage(it) }
+            }
+            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                usage?.let { u ->
+                    val memoLimitText = if (u.limits.memoCount > 0) " / ${u.limits.memoCount}" else " (unlimited)"
+                    Text("Memos: ${u.memoCount}$memoLimitText", color = G.fg, fontSize = 12.sp)
+                    val storeLimit = u.limits.storageBytes
+                    Text(
+                        "Storage: ${formatAttachmentSize(u.storageBytes)}" + if (storeLimit > 0) " / ${formatAttachmentSize(storeLimit)}" else "",
+                        color = G.fg, fontSize = 12.sp
+                    )
+                    if (storeLimit > 0) {
+                        LiquidProgress((u.storageBytes.toFloat() / storeLimit).coerceIn(0f, 1f), indeterminate = false, modifier = Modifier.fillMaxWidth())
+                    }
+                    if (u.limits.uploadBytes > 0) {
+                        Text("Max file upload: ${formatAttachmentSize(u.limits.uploadBytes)}", color = G.gray, fontSize = 11.sp)
+                    }
+                    if (u.limits.memoContentBytes > 0) {
+                        Text("Max memo size: ${formatAttachmentSize(u.limits.memoContentBytes)}", color = G.gray, fontSize = 11.sp)
+                    }
+                }
+                stats?.let { st ->
+                    Text(
+                        "Top-level memos: ${st.totalMemoCount} · Links: ${st.memoTypeStats.linkCount} · Code: ${st.memoTypeStats.codeCount} · Tasks: ${st.memoTypeStats.todoCount} (${st.memoTypeStats.undoCount} open)",
+                        color = G.fg4, fontSize = 11.sp
+                    )
+                }
+            }
+        }
+    }
+
+    // 3. Memos Preferences (UserSetting.GENERAL + local compose prefs)
+    SettingsPill(
+        icon = Icons.Filled.Tune,
+        title = "Memos preferences",
+        subtitle = generalSetting.memoVisibility,
+        expanded = openSection == "prefs",
+        onClick = { toggle("prefs") }
+    )
+    if (openSection == "prefs") {
+        var err by remember { mutableStateOf("") }
+        Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (online) {
+                Text("Default visibility", color = G.gray, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("PRIVATE", "PROTECTED", "PUBLIC").forEach { vis ->
+                        val active = generalSetting.memoVisibility == vis
+                        Box(
+                            Modifier.clip(Glass.pill)
+                                .background(if (active) G.yellow.copy(alpha = 0.2f) else G.fg.copy(alpha = 0.07f))
+                                .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
+                                .clickable {
+                                    scope.launch {
+                                        err = ""
+                                        runCatching {
+                                            val updated = api!!.updateUserGeneralSetting(user!!.username, generalSetting.copy(memoVisibility = vis))
+                                            onGeneralSettingUpdated(updated)
+                                        }.onFailure { err = friendlyMessage(it) }
+                                    }
+                                }.padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) { Text(vis, color = if (active) G.yellow else G.fg, fontSize = 11.sp) }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Send EXIF metadata on upload", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = generalSetting.saveMediaMetadata,
+                        onCheckedChange = { checked ->
+                            scope.launch {
+                                err = ""
+                                runCatching {
+                                    val updated = api!!.updateUserGeneralSetting(user!!.username, generalSetting.copy(saveMediaMetadata = checked))
+                                    onGeneralSettingUpdated(updated)
+                                }.onFailure { err = friendlyMessage(it) }
+                            }
+                        },
+                        colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow)
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Insert ![](file/attachments/…) on upload", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = autoInsertAttachmentMd,
+                    onCheckedChange = onToggleAutoInsertMd,
+                    colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow)
+                )
+            }
+            if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+        }
+    }
+
+    // 4. Tag Rules & Tag Cloud
+    SettingsPill(
+        icon = Icons.Filled.Label,
+        title = "Tags & rules",
+        subtitle = "${tagCounts.size} tags · ${tagsSetting.tags.size} rules",
+        expanded = openSection == "tags",
+        onClick = { toggle("tags") }
+    )
+    if (openSection == "tags") {
+        Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            GlassPillButton("Open tag cloud (${tagCounts.size})", { showTagCloudDialog = true }, color = G.aqua)
+            if (online) {
+                GlassPillButton("Edit tag color & blur rules (${tagsSetting.tags.size})", { showTagRulesDialog = true }, color = G.yellow)
+            }
+        }
+    }
+
+    // 5. Personal Access Tokens (PAT)
+    if (online) {
+        SettingsPill(
+            icon = Icons.Filled.Key,
+            title = "Access tokens (PAT)",
+            expanded = openSection == "pats",
+            onClick = { toggle("pats") }
+        )
+        if (openSection == "pats") {
+            var pats by remember { mutableStateOf<List<PersonalAccessToken>>(emptyList()) }
+            var newDesc by remember { mutableStateOf("umeos Android") }
+            var days by remember { mutableStateOf("90") }
+            var mintedToken by remember { mutableStateOf("") }
+            var err by remember { mutableStateOf("") }
+            LaunchedEffect(Unit) {
+                runCatching { pats = api!!.listPersonalAccessTokens(user!!.username) }.onFailure { err = friendlyMessage(it) }
+            }
+            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                if (mintedToken.isNotBlank()) {
+                    Column(Modifier.fillMaxWidth().background(G.green.copy(alpha = 0.14f), Glass.small).padding(8.dp)) {
+                        Text("Copy token now (shown once):", color = G.green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(mintedToken, color = G.fg, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        GlassPillButton("Copy token", { clip.setText(AnnotatedString(mintedToken)) }, icon = Icons.Filled.ContentCopy, color = G.green, height = 32.dp)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(newDesc, { newDesc = it }, label = { Text("Description") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
+                    OutlinedTextField(days, { days = it }, label = { Text("Days") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.width(68.dp))
+                }
+                GlassPillButton("Create PAT", {
+                    scope.launch {
+                        err = ""
+                        runCatching {
+                            val res = api!!.createPersonalAccessToken(user!!.username, newDesc.trim().ifBlank { "Android" }, days.toIntOrNull() ?: 0)
+                            mintedToken = res.token
+                            pats = api.listPersonalAccessTokens(user.username)
+                        }.onFailure { err = friendlyMessage(it) }
+                    }
+                }, color = G.yellow)
+                pats.forEach { pat ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(pat.description.ifBlank { pat.name.substringAfterLast('/') }, color = G.fg, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Last used: ${pat.lastUseTime?.take(10) ?: "never"} · Exp: ${pat.expireTime?.take(10) ?: "never"}", color = G.gray, fontSize = 10.sp)
+                        }
+                        IconButton(onClick = {
+                            scope.launch {
+                                runCatching {
+                                    api!!.deletePersonalAccessToken(pat.name)
+                                    pats = pats.filterNot { it.name == pat.name }
+                                }.onFailure { err = friendlyMessage(it) }
+                            }
+                        }) { Icon(Icons.Filled.Delete, "Revoke", tint = G.red, modifier = Modifier.size(18.dp)) }
+                    }
+                }
+                if (pats.isNotEmpty()) {
+                    Text("Revoking the active token signs out on next request.", color = G.gray, fontSize = 10.sp)
+                }
+            }
+        }
+    }
+
+    // 6. Linked Identities (SSO)
+    if (online) {
+        SettingsPill(
+            icon = Icons.Filled.Link,
+            title = "Linked identities",
+            expanded = openSection == "sso",
+            onClick = { toggle("sso") }
+        )
+        if (openSection == "sso") {
+            var linked by remember { mutableStateOf<List<LinkedIdentity>>(emptyList()) }
+            var idps by remember { mutableStateOf<List<IdentityProvider>>(emptyList()) }
+            var err by remember { mutableStateOf("") }
+            LaunchedEffect(Unit) {
+                runCatching {
+                    linked = api!!.listLinkedIdentities(user!!.username)
+                    idps = runCatching { api.identityProviders() }.getOrDefault(emptyList())
+                }.onFailure { err = friendlyMessage(it) }
+            }
+            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                if (linked.isEmpty()) Text("No linked SSO accounts.", color = G.gray, fontSize = 12.sp)
+                linked.forEach { li ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(li.identityProvider.removePrefix("identity-providers/"), color = G.fg, fontSize = 12.sp)
+                            Text(li.externalUid, color = G.gray, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = {
+                            scope.launch {
+                                runCatching { api!!.deleteLinkedIdentity(li.name); linked = linked.filterNot { it.name == li.name } }
+                                    .onFailure { err = friendlyMessage(it) }
+                            }
+                        }) { Icon(Icons.Filled.Delete, "Unlink", tint = G.red, modifier = Modifier.size(18.dp)) }
+                    }
+                }
+                idps.forEach { idp ->
+                    GlassPillButton("Link ${idp.title.ifBlank { idp.name }}", {
+                        val pending = PendingOAuthState(
+                            baseUrl = baseUrl.trimEnd('/'),
+                            idpName = idp.name,
+                            state = java.util.UUID.randomUUID().toString(),
+                            codeVerifier = java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID().toString()
+                        )
+                        val url = buildOAuthAuthorizationUrl(idp, pending)
+                        if (url != null) {
+                            onStartLinkSso(idp, pending)
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                        }
+                    }, color = G.aqua, height = 34.dp)
+                }
+            }
+        }
+    }
+
+    // 7. Notifications & Pending Space Invitations
+    if (online) {
+        SettingsPill(
+            icon = Icons.Filled.Notifications,
+            title = "Notifications & invites",
+            expanded = openSection == "notifs",
+            onClick = { toggle("notifs") }
+        )
+        if (openSection == "notifs") {
+            var notifs by remember { mutableStateOf<List<UserNotification>>(emptyList()) }
+            var invites by remember { mutableStateOf<List<SpaceInvitation>>(emptyList()) }
+            var err by remember { mutableStateOf("") }
+            LaunchedEffect(Unit) {
+                runCatching {
+                    notifs = api!!.listNotifications(user!!.username)
+                    invites = runCatching { api.listUserSpaceInvitations(user.username) }.getOrDefault(emptyList())
+                }.onFailure { err = friendlyMessage(it) }
+            }
+            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                invites.forEach { inv ->
+                    Column(Modifier.fillMaxWidth().background(G.aqua.copy(alpha = 0.10f), Glass.small).padding(8.dp)) {
+                        Text("Space invite: ${inv.space?.title ?: inv.name} (${inv.role})", color = G.aqua, fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                            GlassPillButton("Accept", {
+                                scope.launch {
+                                    runCatching {
+                                        api!!.acceptSpaceInvitation(inv.name)
+                                        invites = invites.filterNot { it.name == inv.name }
+                                        onSpacesUpdated(api.listSpaces())
+                                    }.onFailure { err = friendlyMessage(it) }
+                                }
+                            }, color = G.green, height = 30.dp)
+                            GlassPillButton("Decline", {
+                                scope.launch {
+                                    runCatching {
+                                        api!!.declineSpaceInvitation(inv.name)
+                                        invites = invites.filterNot { it.name == inv.name }
+                                    }.onFailure { err = friendlyMessage(it) }
+                                }
+                            }, color = G.red, height = 30.dp)
+                        }
+                    }
+                }
+                if (notifs.isEmpty() && invites.isEmpty()) Text("No notifications.", color = G.gray, fontSize = 12.sp)
+                notifs.forEach { n ->
+                    val targetMemo = n.memoComment?.memo ?: n.memoMention?.memo.orEmpty()
+                    val snippet = n.memoComment?.memoSnippet ?: n.memoMention?.memoSnippet ?: n.spaceInvitation?.space?.title.orEmpty()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).clickable(enabled = targetMemo.isNotBlank()) {
+                            onOpenMemoName(targetMemo)
+                            onBack()
+                        }) {
+                            Text("${n.type} · ${n.status}", color = if (n.status == "UNREAD") G.yellow else G.gray, fontSize = 11.sp)
+                            Text(snippet.ifBlank { n.sender }, color = G.fg, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (n.status == "UNREAD") {
+                            IconButton(onClick = {
+                                scope.launch {
+                                    runCatching {
+                                        val updated = api!!.updateNotificationStatus(n.name, "ARCHIVED")
+                                        notifs = notifs.map { if (it.name == n.name) updated else it }
+                                    }.onFailure { err = friendlyMessage(it) }
+                                }
+                            }) { Icon(Icons.Filled.Check, "Mark read", tint = G.green, modifier = Modifier.size(18.dp)) }
+                        }
+                        IconButton(onClick = {
+                            scope.launch {
+                                runCatching {
+                                    api!!.deleteNotification(n.name)
+                                    notifs = notifs.filterNot { it.name == n.name }
+                                }.onFailure { err = friendlyMessage(it) }
+                            }
+                        }) { Icon(Icons.Filled.Delete, "Delete", tint = G.red, modifier = Modifier.size(18.dp)) }
+                    }
+                }
+            }
+        }
+    }
+
+    // 8. Spaces
+    if (online) {
+        SettingsPill(
+            icon = Icons.Filled.Group,
+            title = "Spaces",
+            subtitle = "${spaces.size} joined",
+            onClick = { showSpacesDialog = true }
+        )
+    }
+
+    // 9. Saved Filters (MemoViews)
+    if (online) {
+        SettingsPill(
+            icon = Icons.Filled.Bookmarks,
+            title = "Saved filters (Views)",
+            subtitle = "${memoViews.size}",
+            expanded = openSection == "views",
+            onClick = { toggle("views") }
+        )
+        if (openSection == "views") {
+            var newTitle by remember { mutableStateOf("") }
+            var newFilter by remember { mutableStateOf("") }
+            var newEmoji by remember { mutableStateOf("📌") }
+            var err by remember { mutableStateOf("") }
+            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                memoViews.forEachIndexed { idx, view ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).clickable { onApplyView(view); onBack() }) {
+                            Text("${view.icon?.emoji.orEmpty()} ${view.title}".trim(), color = G.fg, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Text(view.filter, color = G.gray, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (idx > 0) {
+                            IconButton(onClick = {
+                                val reordered = memoViews.toMutableList().apply { add(idx - 1, removeAt(idx)) }
+                                scope.launch {
+                                    runCatching { onViewsUpdated(api!!.reorderMemoViews(user!!.username, reordered.map { it.name })) }
+                                        .onFailure { err = friendlyMessage(it) }
+                                }
+                            }, modifier = Modifier.size(28.dp)) { Icon(Icons.Filled.ArrowUpward, "Move up", tint = G.fg4, modifier = Modifier.size(15.dp)) }
+                        }
+                        if (idx < memoViews.lastIndex) {
+                            IconButton(onClick = {
+                                val reordered = memoViews.toMutableList().apply { add(idx + 1, removeAt(idx)) }
+                                scope.launch {
+                                    runCatching { onViewsUpdated(api!!.reorderMemoViews(user!!.username, reordered.map { it.name })) }
+                                        .onFailure { err = friendlyMessage(it) }
+                                }
+                            }, modifier = Modifier.size(28.dp)) { Icon(Icons.Filled.ArrowDownward, "Move down", tint = G.fg4, modifier = Modifier.size(15.dp)) }
+                        }
+                        IconButton(onClick = {
+                            scope.launch {
+                                runCatching {
+                                    api!!.deleteMemoView(view.name)
+                                    onViewsUpdated(memoViews.filterNot { it.name == view.name })
+                                }.onFailure { err = friendlyMessage(it) }
+                            }
+                        }, modifier = Modifier.size(28.dp)) { Icon(Icons.Filled.Delete, "Delete view", tint = G.red, modifier = Modifier.size(15.dp)) }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(newEmoji, { newEmoji = it }, label = { Text("Icon") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.width(64.dp))
+                    OutlinedTextField(newTitle, { newTitle = it }, label = { Text("Title") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
+                }
+                OutlinedTextField(newFilter, { newFilter = it }, label = { Text("CEL filter") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+                GlassPillButton("Add view", {
+                    scope.launch {
+                        err = ""
+                        runCatching {
+                            val created = api!!.createMemoView(user!!.username, newTitle.trim(), newFilter.trim(), newEmoji.trim().ifBlank { null })
+                            onViewsUpdated(memoViews + created)
+                            newTitle = ""; newFilter = ""
+                        }.onFailure { err = friendlyMessage(it) }
+                    }
+                }, color = G.yellow, enabled = newTitle.isNotBlank() && newFilter.isNotBlank())
+            }
+        }
+    }
+
+    // 10. Webhooks
+    if (online) {
+        SettingsPill(
+            icon = Icons.Filled.Webhook,
+            title = "Webhooks",
+            expanded = openSection == "webhooks",
+            onClick = { toggle("webhooks") }
+        )
+        if (openSection == "webhooks") {
+            var hooks by remember { mutableStateOf<List<UserWebhook>>(emptyList()) }
+            var name by remember { mutableStateOf("") }
+            var url by remember { mutableStateOf("") }
+            var revealedSecret by remember { mutableStateOf("") }
+            var err by remember { mutableStateOf("") }
+            LaunchedEffect(Unit) {
+                runCatching { hooks = api!!.listWebhooks(user!!.username) }.onFailure { err = friendlyMessage(it) }
+            }
+            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                if (revealedSecret.isNotBlank()) {
+                    Text("Secret: $revealedSecret", color = G.aqua, fontSize = 11.sp, modifier = Modifier.clickable { clip.setText(AnnotatedString(revealedSecret)) })
+                }
+                OutlinedTextField(name, { name = it }, label = { Text("Display name") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(url, { url = it }, label = { Text("Webhook URL") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+                GlassPillButton("Add webhook", {
+                    scope.launch {
+                        err = ""
+                        runCatching {
+                            val created = api!!.createWebhook(user!!.username, name.trim(), url.trim())
+                            hooks = hooks + created
+                            name = ""; url = ""
+                        }.onFailure { err = friendlyMessage(it) }
+                    }
+                }, color = G.yellow, enabled = url.isNotBlank())
+                hooks.forEach { h ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).clickable {
+                            scope.launch {
+                                runCatching { revealedSecret = api!!.getWebhookSigningSecret(h.name) }
+                                    .onFailure { err = friendlyMessage(it) }
+                            }
+                        }) {
+                            Text(h.displayName.ifBlank { h.url }, color = G.fg, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${h.url} · tap for secret", color = G.gray, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = {
+                            scope.launch {
+                                runCatching { api!!.deleteWebhook(h.name); hooks = hooks.filterNot { it.name == h.name } }
+                                    .onFailure { err = friendlyMessage(it) }
+                            }
+                        }) { Icon(Icons.Filled.Delete, "Delete webhook", tint = G.red, modifier = Modifier.size(18.dp)) }
+                    }
+                }
+            }
+        }
+    }
+
+    // 11. Attachments Gallery Browser
+    if (online && media != null) {
+        SettingsPill(
+            icon = Icons.Filled.AttachFile,
+            title = "All attachments",
+            onClick = { showAttachmentsDialog = true }
+        )
+    }
+
+    // 12. Import, Export & Share Token Lookup
+    SettingsPill(
+        icon = Icons.Filled.UploadFile,
+        title = "Import, export & shares",
+        expanded = openSection == "import",
+        onClick = { toggle("import") }
+    )
+    if (openSection == "import") {
+        var shareToken by remember { mutableStateOf("") }
+        Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (online) {
+                GlassPillButton("Import Memos .zip archive", { showImportDialog = true }, color = G.yellow)
+            }
+            GlassPillButton("Export offline notes .zip", onExportOffline, color = G.aqua)
+            if (baseUrl.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(shareToken, { shareToken = it }, label = { Text("Share token / URL") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
+                    GlassPillButton("Open", { onOpenSharedToken(shareToken.trim()) }, color = G.yellow, enabled = shareToken.isNotBlank(), height = 44.dp)
+                }
+            }
+        }
+    }
+
+    // 13. Live Updates (SSE & Polling)
+    SettingsPill(
+        icon = Icons.Filled.CloudSync,
+        title = "Live updates",
+        subtitle = if (!sseEnabled) "Off" else if (sseConnected) "SSE live" else "Polling",
+        expanded = openSection == "live",
+        onClick = { toggle("live") }
+    )
+    if (openSection == "live") {
+        Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("SSE live stream (/api/sse)", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Switch(checked = sseEnabled, onCheckedChange = onToggleSse, colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow))
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Polling fallback (30s)", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Switch(checked = pollingFallback, onCheckedChange = onTogglePolling, colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow))
+            }
+            Text(
+                if (sseConnected) "Connected to server SSE stream." else "Using manual refresh" + if (pollingFallback) " + 30s polling." else ".",
+                color = G.gray, fontSize = 11.sp
+            )
+        }
+    }
+
+    // 14. Server Info & Instance Admin
+    if (online) {
+        SettingsPill(
+            icon = Icons.Filled.Info,
+            title = "Server info",
+            expanded = openSection == "server",
+            onClick = { toggle("server") }
+        )
+        if (openSection == "server") {
+            var profile by remember { mutableStateOf<InstanceProfile?>(null) }
+            var err by remember { mutableStateOf("") }
+            LaunchedEffect(Unit) {
+                runCatching { profile = api!!.instanceProfile() }.onFailure { err = friendlyMessage(it) }
+            }
+            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                Text("Endpoint: $baseUrl", color = G.fg4, fontSize = 11.sp)
+                profile?.let { p ->
+                    Text("Version: v${p.version} (${p.commit.take(7)})", color = G.fg, fontSize = 12.sp)
+                    Text("Access mode: ${p.accessMode}", color = G.fg4, fontSize = 11.sp)
+                    if (p.instanceUrl.isNotBlank()) Text("Public URL: ${p.instanceUrl}", color = G.fg4, fontSize = 11.sp)
+                    p.admin?.let { adm -> Text("Admin: ${adm.displayName.ifBlank { adm.username }}", color = G.aqua, fontSize = 11.sp) }
+                }
+                if (user?.role == "ADMIN") {
+                    Spacer(Modifier.height(4.dp))
+                    GlassPillButton("Instance admin panel", { showAdminDialog = true }, icon = Icons.Filled.AdminPanelSettings, color = G.yellow)
+                }
+            }
+        }
+    }
+
+    // 15. Theme, Toolbar Order & Glass Opacity (original Settings)
+    SettingsPill(
+        icon = Icons.Filled.Palette,
+        title = "Theme",
+        subtitle = G.palette.name,
+        expanded = openSection == "theme",
+        onClick = { toggle("theme") }
+    )
+    if (openSection == "theme") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Themes.all.forEach { theme ->
                 val active = theme.id == G.palette.id
@@ -139,12 +816,12 @@ fun SettingsContent(onBack: () -> Unit, onTheme: (Palette) -> Unit) {
         }
     }
 
-    SettingsPill(onClick = { toolbarOpen = !toolbarOpen }, content = {
-        Text("U", color = G.yellow, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
-        Text("  Toolbar order", color = G.fg, fontSize = 13.sp)
-        Text(if (toolbarOpen) "  ▴" else "  ▾", color = G.fg4, fontSize = 12.sp)
-    })
-    if (toolbarOpen) {
+    SettingsPill(
+        title = "U  Toolbar order",
+        expanded = openSection == "toolbar",
+        onClick = { toggle("toolbar") }
+    )
+    if (openSection == "toolbar") {
         ToolbarOrderEditor()
     }
 
@@ -170,17 +847,68 @@ fun SettingsContent(onBack: () -> Unit, onTheme: (Palette) -> Unit) {
             )
         )
     }
-    SettingsPill(onClick = {
-        G.glassLevel = G.GLASS_DEFAULT
-        UiPrefs.saveGlass(context, G.GLASS_DEFAULT)
-    }, content = { Text("Reset opacity to default (${(G.GLASS_DEFAULT * 100f).roundToInt()}%)", color = G.fg, fontSize = 13.sp) })
+    SettingsPill(
+        title = "Reset opacity to default (${(G.GLASS_DEFAULT * 100f).roundToInt()}%)",
+        onClick = {
+            G.glassLevel = G.GLASS_DEFAULT
+            UiPrefs.saveGlass(context, G.GLASS_DEFAULT)
+        }
+    )
     Spacer(Modifier.size(4.dp))
+
+    // Dialogs launched from Settings
+    if (showTagRulesDialog && api != null && user != null) {
+        TagRulesDialog(
+            username = user.username,
+            initialRules = tagsSetting,
+            api = api,
+            onSaved = onTagsSettingUpdated,
+            onDismiss = { showTagRulesDialog = false }
+        )
+    }
+    if (showTagCloudDialog) {
+        TagCloudDialog(
+            tagCounts = tagCounts,
+            tagRules = tagsSetting.tags,
+            onSelectTag = { tag -> onSelectTag(tag); onBack() },
+            onDismiss = { showTagCloudDialog = false }
+        )
+    }
+    if (showSpacesDialog && api != null && user != null) {
+        SpaceManagerDialog(
+            api = api,
+            currentUser = user,
+            onSpacesChanged = onSpacesUpdated,
+            onDismiss = { showSpacesDialog = false }
+        )
+    }
+    if (showAttachmentsDialog && api != null && media != null) {
+        AttachmentsBrowserDialog(
+            api = api,
+            media = media,
+            onOpenMemoName = { name -> onOpenMemoName(name); onBack() },
+            onDismiss = { showAttachmentsDialog = false }
+        )
+    }
+    if (showImportDialog && api != null && user != null) {
+        ImportMemosDialog(
+            api = api,
+            username = user.username,
+            onImported = onRefreshAll,
+            onDismiss = { showImportDialog = false }
+        )
+    }
+    if (showAdminDialog && api != null) {
+        InstanceAdminDialog(
+            api = api,
+            onDismiss = { showAdminDialog = false }
+        )
+    }
 }
 
 private val TOOL_ROW_HEIGHT: Dp = 50.dp
 private val ToolRowShape = RoundedCornerShape(16.dp)
 
-/** Six-dot drag grip (two columns of three dots). */
 @Composable
 private fun GripDots(tint: Color) {
     Canvas(Modifier.size(14.dp, 20.dp)) {
@@ -193,10 +921,6 @@ private fun GripDots(tint: Color) {
     }
 }
 
-/**
- * Glass rows: icon and name on the left, then the eye (show or hide in the editor toolbar)
- * and a six-dot grip. Hold a row or its grip and drag to reorder.
- */
 @Composable
 private fun ToolbarOrderEditor() {
     val context = LocalContext.current
@@ -311,12 +1035,15 @@ private fun ToolbarOrderEditor() {
             }
         }
     }
-    SettingsPill(onClick = {
-        ids.clear()
-        ids.addAll(tools.map { it.id })
-        G.toolbarOrder = emptyList()
-        G.hiddenTools = emptySet()
-        UiPrefs.saveOrder(context, emptyList())
-        UiPrefs.saveHidden(context, emptySet())
-    }, content = { Text("Reset toolbar order", color = G.fg, fontSize = 13.sp) })
+    SettingsPill(
+        title = "Reset toolbar order",
+        onClick = {
+            ids.clear()
+            ids.addAll(tools.map { it.id })
+            G.toolbarOrder = emptyList()
+            G.hiddenTools = emptySet()
+            UiPrefs.saveOrder(context, emptyList())
+            UiPrefs.saveHidden(context, emptySet())
+        }
+    )
 }

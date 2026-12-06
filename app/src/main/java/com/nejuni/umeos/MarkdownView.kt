@@ -1,7 +1,10 @@
 package com.nejuni.umeos
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,10 +30,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -39,30 +45,41 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.graphics.takeOrElse
 import kotlinx.coroutines.delay
 
-val LocalBodyColor = compositionLocalOf { androidx.compose.ui.graphics.Color.Unspecified }
+val LocalBodyColor = compositionLocalOf { Color.Unspecified }
 
 /** Called with the part after '#' of an in-document link. Returns true if it was handled. */
 val LocalAnchorHandler = compositionLocalOf<(String) -> Boolean> { { false } }
+
+val LocalTagClickHandler = compositionLocalOf<(String) -> Unit> { {} }
+val LocalMentionClickHandler = compositionLocalOf<(String) -> Unit> { {} }
+val LocalTaskToggleHandler = compositionLocalOf<(Int) -> Unit> { {} }
+val LocalTagRules = compositionLocalOf<Map<String, TagMetadata>> { emptyMap() }
+val LocalImageFetcher = compositionLocalOf<(suspend (String) -> Bitmap?)?> { null }
+val LocalImageClickHandler = compositionLocalOf<(String) -> Unit> { {} }
 
 /**
  * Rendered note. [onDoubleTap] receives the index of the block under the finger and how far
@@ -73,7 +90,8 @@ fun MarkdownPreview(
     blocks: List<Block>,
     listState: LazyListState,
     modifier: Modifier = Modifier,
-    onDoubleTap: ((blockIndex: Int, fraction: Float) -> Unit)? = null
+    onDoubleTap: ((blockIndex: Int, fraction: Float) -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null
 ) {
     val latestDoubleTap by rememberUpdatedState(onDoubleTap)
     LazyColumn(
@@ -101,17 +119,42 @@ fun MarkdownPreview(
             }
         }
         items(blocks) { b -> BlockView(b) }
+        if (footer != null) {
+            item { footer() }
+        }
     }
 }
 
+@Suppress("DEPRECATION")
 @Composable
 fun RichText(text: AnnotatedString, style: TextStyle, modifier: Modifier = Modifier) {
     val uri = LocalUriHandler.current
     val anchor = LocalAnchorHandler.current
-    if (text.getStringAnnotations("URL", 0, text.length).isEmpty()) {
+    val onTag = LocalTagClickHandler.current
+    val onMention = LocalMentionClickHandler.current
+    val onImage = LocalImageClickHandler.current
+    val hasAnnotations = remember(text) {
+        text.getStringAnnotations("URL", 0, text.length).isNotEmpty() ||
+            text.getStringAnnotations("TAG", 0, text.length).isNotEmpty() ||
+            text.getStringAnnotations("MENTION", 0, text.length).isNotEmpty() ||
+            text.getStringAnnotations("IMAGE", 0, text.length).isNotEmpty()
+    }
+    if (!hasAnnotations) {
         Text(text = text, style = style, modifier = modifier)
     } else {
         ClickableText(text = text, modifier = modifier, style = style) { off ->
+            text.getStringAnnotations("TAG", off, off).firstOrNull()?.let {
+                onTag(it.item)
+                return@ClickableText
+            }
+            text.getStringAnnotations("MENTION", off, off).firstOrNull()?.let {
+                onMention(it.item)
+                return@ClickableText
+            }
+            text.getStringAnnotations("IMAGE", off, off).firstOrNull()?.let {
+                onImage(it.item)
+                return@ClickableText
+            }
             val a = text.getStringAnnotations("URL", off, off).firstOrNull()
             if (a != null) {
                 if (a.item.startsWith("#")) anchor(a.item.drop(1))
@@ -123,13 +166,16 @@ fun RichText(text: AnnotatedString, style: TextStyle, modifier: Modifier = Modif
 
 @Composable
 fun BlockView(b: Block) {
+    val tagRules = LocalTagRules.current
     when (b) {
-        is Block.Heading -> HeadingView(b)
+        is Block.Heading -> HeadingView(b, tagRules)
         is Block.Paragraph -> RichText(
-            Markdown.inline(b.text),
+            Markdown.inline(b.text, tagRules),
             TextStyle(color = LocalBodyColor.current.takeOrElse { G.fg }, fontSize = 16.sp, lineHeight = 25.sp)
         )
         is Block.Code -> CodeView(b)
+        is Block.MathBlock -> MathBlockView(b)
+        is Block.ImageBlock -> InlineImageView(b.alt, b.url)
         is Block.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
             Box(
                 Modifier
@@ -144,19 +190,91 @@ fun BlockView(b: Block) {
                 }
             }
         }
-        is Block.Items -> ItemsView(b)
+        is Block.Items -> ItemsView(b, tagRules)
         Block.Rule -> Box(
             Modifier
                 .fillMaxWidth()
                 .height(1.dp)
                 .background(G.bg2)
         )
-        is Block.Table -> TableView(b)
+        is Block.Table -> TableView(b, tagRules)
     }
 }
 
 @Composable
-private fun HeadingView(h: Block.Heading) {
+private fun InlineImageView(alt: String, url: String) {
+    val fetcher = LocalImageFetcher.current
+    val onImageClick = LocalImageClickHandler.current
+    var bitmap by remember(url) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(url) { mutableStateOf(false) }
+
+    LaunchedEffect(url, fetcher) {
+        if (fetcher == null) {
+            failed = true
+            return@LaunchedEffect
+        }
+        failed = false
+        bitmap = fetcher(url)
+        if (bitmap == null) failed = true
+    }
+
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 120.dp, max = 320.dp)
+            .clip(shape)
+            .background(G.bg0H.copy(alpha = 0.45f))
+            .border(1.dp, G.fg.copy(alpha = 0.12f), shape)
+            .clickable { onImageClick(url) },
+        contentAlignment = Alignment.Center
+    ) {
+        val bmp = bitmap
+        when {
+            bmp != null -> Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = alt.ifBlank { "Image" },
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)
+            )
+            failed -> Row(
+                Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Filled.BrokenImage, null, tint = G.gray)
+                Text(alt.ifBlank { url }, color = G.fg4, fontSize = 13.sp)
+            }
+            else -> CircularProgressIndicator(color = G.yellow, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun MathBlockView(b: Block.MathBlock) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(G.bg0H.copy(alpha = 0.50f))
+            .border(1.dp, G.yellow.copy(alpha = 0.28f), shape)
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Text(
+            text = Markdown.formatMathUnicode(b.expr),
+            color = G.yellow,
+            fontFamily = FontFamily.Monospace,
+            fontStyle = FontStyle.Italic,
+            fontSize = 15.sp,
+            lineHeight = 22.sp
+        )
+    }
+}
+
+@Composable
+private fun HeadingView(h: Block.Heading, tagRules: Map<String, TagMetadata>) {
     val size = when (h.level) {
         1 -> 28
         2 -> 24
@@ -175,7 +293,7 @@ private fun HeadingView(h: Block.Heading) {
     }
     Column(Modifier.padding(top = if (h.level <= 2) 8.dp else 4.dp)) {
         RichText(
-            Markdown.inline(h.text),
+            Markdown.inline(h.text, tagRules),
             TextStyle(
                 color = color,
                 fontSize = size.sp,
@@ -195,6 +313,7 @@ private fun HeadingView(h: Block.Heading) {
     }
 }
 
+@Suppress("DEPRECATION")
 @Composable
 fun CodeView(b: Block.Code) {
     val clip = LocalClipboardManager.current
@@ -255,7 +374,8 @@ fun CodeView(b: Block.Code) {
 }
 
 @Composable
-private fun ItemsView(b: Block.Items) {
+private fun ItemsView(b: Block.Items, tagRules: Map<String, TagMetadata>) {
+    val onToggleTask = LocalTaskToggleHandler.current
     val labels = remember(b) {
         val counters = IntArray(12)
         b.items.map { item ->
@@ -278,13 +398,14 @@ private fun ItemsView(b: Block.Items) {
             Row(Modifier.padding(start = (item.level * 22).dp)) {
                 Box(
                     Modifier
-                        .widthIn(min = 22.dp)
+                        .widthIn(min = 24.dp)
                         .padding(end = 6.dp)
+                        .then(if (ch != null && item.line >= 0) Modifier.clickable { onToggleTask(item.line) } else Modifier)
                 ) {
                     if (ch != null) {
                         Icon(
                             imageVector = if (ch) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
-                            contentDescription = null,
+                            contentDescription = if (ch) "Completed task" else "Incomplete task",
                             tint = if (ch) G.green else G.gray,
                             modifier = Modifier
                                 .padding(top = 3.dp)
@@ -303,7 +424,7 @@ private fun ItemsView(b: Block.Items) {
                 }
                 val done = ch == true
                 RichText(
-                    Markdown.inline(item.text),
+                    Markdown.inline(item.text, tagRules),
                     TextStyle(
                         color = if (done) G.gray else LocalBodyColor.current.takeOrElse { G.fg },
                         fontSize = 16.sp,
@@ -318,7 +439,7 @@ private fun ItemsView(b: Block.Items) {
 }
 
 @Composable
-private fun TableView(t: Block.Table) {
+private fun TableView(t: Block.Table, tagRules: Map<String, TagMetadata>) {
     val cols = t.header.size
     val widths = (0 until cols).map { c ->
         val m = maxOf(t.header[c].length, t.rows.maxOfOrNull { it[c].length } ?: 0)
@@ -348,7 +469,7 @@ private fun TableView(t: Block.Table) {
                             .padding(8.dp)
                     ) {
                         RichText(
-                            Markdown.inline(cell),
+                            Markdown.inline(cell, tagRules),
                             TextStyle(
                                 color = G.fg,
                                 fontSize = 14.sp,

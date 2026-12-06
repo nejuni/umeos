@@ -21,9 +21,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
+import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
 import androidx.compose.material.icons.filled.FormatBold
-import androidx.compose.material.icons.filled.FormatIndentDecrease
-import androidx.compose.material.icons.filled.FormatIndentIncrease
 import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.FormatQuote
@@ -172,8 +172,8 @@ internal val tools = listOf(
     Tool("link", null, Icons.Filled.Link, "Link") { Fmt.link(it) },
     Tool("image", null, Icons.Filled.Image, "Image") { Fmt.link(it, image = true) },
     Tool("table", null, Icons.Filled.TableChart, "Table") { Fmt.table(it) },
-    Tool("indent", null, Icons.Filled.FormatIndentIncrease, "Indent") { Fmt.indent(it) },
-    Tool("outdent", null, Icons.Filled.FormatIndentDecrease, "Outdent") { Fmt.outdent(it) }
+    Tool("indent", null, Icons.AutoMirrored.Filled.FormatIndentIncrease, "Indent") { Fmt.indent(it) },
+    Tool("outdent", null, Icons.AutoMirrored.Filled.FormatIndentDecrease, "Outdent") { Fmt.outdent(it) }
 )
 
 /** Tools in the user's saved order; anything not listed (for example a newly added tool) is appended. */
