@@ -1332,15 +1332,15 @@ private fun formatAttachmentSize(bytes: Long): String = when {
             ) { Icon(Icons.Filled.Toc, "Go to heading", tint = G.fg, modifier = Modifier.size(22.dp)) }
             Box(
                 Modifier.size(38.dp).clip(CircleShape)
-                    .background(G.yellow.copy(alpha = 0.18f))
-                    .border(1.dp, G.yellow.copy(alpha = 0.45f), CircleShape)
+                    .background(G.fg.copy(alpha = 0.16f))
+                    .border(1.dp, G.fg.copy(alpha = 0.32f), CircleShape)
                     .clickable(onClick = onToggle),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     if (editing) Icons.Filled.Visibility else Icons.Filled.Edit,
                     if (editing) "Preview" else "Edit",
-                    tint = G.yellow,
+                    tint = G.fg,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -1351,7 +1351,7 @@ private fun formatAttachmentSize(bytes: Long): String = when {
                 .clickable(enabled = canSave, onClick = onSave).padding(horizontal = 20.dp),
             contentAlignment = Alignment.Center
         ) {
-            Text("Save", color = if (canSave) G.aqua else G.gray, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+            Text("Save", color = if (canSave) G.fg else G.fg.copy(alpha = 0.4f), fontWeight = FontWeight.Medium, fontSize = 15.sp)
         }
         Spacer(Modifier.width(4.dp))
     }
