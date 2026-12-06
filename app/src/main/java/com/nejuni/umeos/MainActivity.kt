@@ -7,6 +7,8 @@ import android.content.ClipData
 import android.content.Intent
 import androidx.core.content.FileProvider
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -91,6 +93,10 @@ import java.util.zip.ZipOutputStream
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         setContent { GruvboxTheme { MemosApp() } }
     }
 }
@@ -876,7 +882,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(drawerContainerColor = G.bg0H.copy(alpha = 0.86f), drawerContentColor = G.fg, drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)) {
+            ModalDrawerSheet(drawerContainerColor = G.bg0H, drawerContentColor = G.fg, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)) {
                 CalendarTagSidebar(
                     month = displayedMonth,
                     onMonthChange = { displayedMonth = it },
@@ -892,7 +898,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
         Column(Modifier.fillMaxSize()) {
             Row(
-                Modifier.fillMaxWidth().glass(Glass.bar).padding(horizontal = 18.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -902,7 +908,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                 }
                 TextButton(onClick = onAccountAction) { Text(accountActionLabel, color = G.aqua) }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
             selectedDate?.let { date ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Created ${date}", color = G.yellow)
@@ -966,7 +972,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                         enableDismissFromStartToEnd = false,
                         enableDismissFromEndToStart = true,
                         backgroundContent = {
-                            Row(
+                            if (dismissState.dismissDirection != SwipeToDismissBoxValue.Settled) Row(
                                 Modifier.fillMaxSize().clip(Glass.card).background(G.red.copy(alpha = 0.16f)).padding(end = 22.dp),
                                 horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically
@@ -992,7 +998,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                 if (filteredMemos.isEmpty()) item { Text(if (searchQuery.isBlank() && selectedDate == null) "No notes yet." else "No notes match this filter.", color = G.gray, modifier = Modifier.padding(16.dp)) }
             }
         }
-        FloatingActionButton(onClick = onNew, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp), shape = Glass.bar, containerColor = G.yellow.copy(alpha = 0.92f), contentColor = G.bg0H,
+        FloatingActionButton(onClick = onNew, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp), shape = Glass.card, containerColor = G.yellow.copy(alpha = 0.92f), contentColor = G.bg0H,
             elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp)) {
             Icon(Icons.Filled.Add, contentDescription = "New memo")
         }
@@ -1000,8 +1006,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
             ExtendedFloatingActionButton(
                 onClick = onExport,
                 modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
-                shape = Glass.bar,
-                containerColor = G.bg1.copy(alpha = 0.78f),
+                shape = Glass.card,
+                containerColor = G.bg1.copy(alpha = 0.85f),
                 contentColor = G.yellow,
                 elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
                 icon = { Icon(Icons.Filled.FileDownload, contentDescription = null) },
@@ -1168,7 +1174,7 @@ private fun formatAttachmentSize(bytes: Long): String = when {
                 } else false
             }
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).glass(Glass.bar).height(52.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp).height(52.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             IconButton(onClick = { keyboard?.hide(); onBack() }) { Icon(Icons.Filled.ArrowBack, "Back", tint = G.fg) }
             Text("${if (draft.text.isBlank()) "New memo" else "Edit memo"}${if (busy) " · Saving…" else ""}", modifier = Modifier.weight(1f).padding(top = 14.dp), color = G.fg)
             IconButton(onClick = { showHeadings = true }) { Icon(Icons.Filled.Toc, "Go to heading", tint = G.fg) }
@@ -1178,7 +1184,7 @@ private fun formatAttachmentSize(bytes: Long): String = when {
             TextButton(enabled = !busy && draft.text.isNotBlank(), onClick = onSave) { Text("Save", color = if (!busy && draft.text.isNotBlank()) G.aqua else G.gray) }
         }
         AttachmentStrip(attachments, onAttachmentClick)
-        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).glass(strength = 0.7f)) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).glass(strength = 0.8f)) {
             if (editing) {
                 EditorView(draft, { onDraft(draft, it) }, scroll, focus, layout, { layout = it })
             } else {

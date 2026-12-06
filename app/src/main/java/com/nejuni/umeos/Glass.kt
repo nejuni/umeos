@@ -23,14 +23,14 @@ import androidx.compose.ui.unit.dp
 
 /** Liquid-glass design tokens, built on the Gruvbox dark palette. */
 object Glass {
-    val card = RoundedCornerShape(22.dp)
+    val card = RoundedCornerShape(20.dp)
     val small = RoundedCornerShape(14.dp)
-    val bar = RoundedCornerShape(26.dp)
+    val bar = RoundedCornerShape(20.dp)
     val pill = RoundedCornerShape(50)
 
     val edge: Brush
         get() = Brush.linearGradient(
-            listOf(G.fg.copy(alpha = 0.42f), G.fg.copy(alpha = 0.06f), G.yellow.copy(alpha = 0.16f))
+            listOf(G.fg.copy(alpha = 0.26f), G.fg.copy(alpha = 0.05f), G.fg.copy(alpha = 0.10f))
         )
     val border: BorderStroke get() = BorderStroke(1.dp, edge)
 }
@@ -45,10 +45,10 @@ fun Modifier.glass(
     strength: Float = 1f
 ): Modifier = this
     .clip(shape)
-    .background(tint.copy(alpha = (0.46f * strength).coerceIn(0f, 1f)))
+    .background(tint.copy(alpha = (0.34f * strength).coerceIn(0f, 1f)))
     .background(
         Brush.verticalGradient(
-            listOf(G.fg.copy(alpha = 0.11f * strength), G.fg.copy(alpha = 0.025f * strength))
+            listOf(G.fg.copy(alpha = 0.07f * strength), G.fg.copy(alpha = 0.015f * strength))
         )
     )
     .drawBehind {
@@ -56,7 +56,7 @@ fun Modifier.glass(
         if (size.width > inset * 2) {
             drawLine(
                 brush = Brush.horizontalGradient(
-                    listOf(Color.Transparent, G.fg.copy(alpha = 0.38f * strength), Color.Transparent),
+                    listOf(Color.Transparent, G.fg.copy(alpha = 0.22f * strength), Color.Transparent),
                     startX = inset, endX = size.width - inset
                 ),
                 start = Offset(inset, 0.75.dp.toPx()),
@@ -78,10 +78,10 @@ fun GlassBackdrop(content: @Composable BoxScope.() -> Unit) {
                 val w = size.width
                 val h = size.height
                 val orbs = listOf(
-                    Triple(G.orange.copy(alpha = 0.30f), Offset(w * 0.05f, h * 0.10f), w * 0.85f),
-                    Triple(G.aqua.copy(alpha = 0.20f), Offset(w * 1.00f, h * 0.38f), w * 0.80f),
-                    Triple(G.purple.copy(alpha = 0.20f), Offset(w * 0.15f, h * 0.78f), w * 0.85f),
-                    Triple(G.yellow.copy(alpha = 0.16f), Offset(w * 0.95f, h * 0.98f), w * 0.75f)
+                    Triple(G.orange.copy(alpha = 0.16f), Offset(w * 0.05f, h * 0.10f), w * 0.85f),
+                    Triple(G.aqua.copy(alpha = 0.10f), Offset(w * 1.00f, h * 0.38f), w * 0.80f),
+                    Triple(G.purple.copy(alpha = 0.10f), Offset(w * 0.15f, h * 0.78f), w * 0.85f),
+                    Triple(G.yellow.copy(alpha = 0.08f), Offset(w * 0.95f, h * 0.98f), w * 0.75f)
                 )
                 for ((color, center, radius) in orbs) {
                     drawCircle(

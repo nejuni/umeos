@@ -184,13 +184,13 @@ fun CodeView(b: Block.Code) {
     }
     val shell = remember(b) { ShellHighlight.isShell(b.lang, b.code) }
     val highlighted = remember(b) { if (shell) ShellHighlight.highlight(b.code) else AnnotatedString(b.code) }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(14.dp)
     Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(G.bg0H)
-            .border(1.dp, G.bg1, shape)
+            .background(G.bg0H.copy(alpha = 0.55f))
+            .border(1.dp, G.fg.copy(alpha = 0.10f), shape)
     ) {
         Row(
             Modifier
