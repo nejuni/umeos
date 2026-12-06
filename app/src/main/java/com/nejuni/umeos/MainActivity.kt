@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -932,6 +933,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     onAccountAction: () -> Unit
 ) {
     var deleteTarget by remember { mutableStateOf<Memo?>(null) }
+    var themeOpen by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(searchQuery.isNotBlank()) }
     var selectedDate by remember { mutableStateOf<LocalDate?>(null) }
     var displayedMonth by remember { mutableStateOf(YearMonth.now()) }
@@ -987,8 +989,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                     datesWithMemos = datesWithMemos,
                     tags = sidebarTags,
                     onDateClick = { date -> selectedDate = date; onSearchQuery(""); searchScope.launch { drawerState.close() } },
-                    onTagClick = { tag -> selectedDate = null; onSearchQuery("#$tag"); searchOpen = true; searchScope.launch { drawerState.close() } },
-                    onTheme = onTheme
+                    onTagClick = { tag -> selectedDate = null; onSearchQuery("#$tag"); searchOpen = true; searchScope.launch { drawerState.close() } }
                 )
               }
             }
@@ -1123,6 +1124,9 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                     Icon(Icons.Filled.FileDownload, contentDescription = "Export offline notes", tint = G.fg)
                 }
             }
+            IconButton(onClick = { themeOpen = true }) {
+                Icon(Icons.Filled.Palette, contentDescription = "Theme", tint = G.fg)
+            }
             IconButton(onClick = onAccountAction) {
                 Icon(
                     if (accountActionLabel == "Sign in") Icons.AutoMirrored.Filled.Login else Icons.AutoMirrored.Filled.Logout,
@@ -1135,6 +1139,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
         }
     }
     }
+    if (themeOpen) ThemePickerDialog(onTheme = onTheme, onDismiss = { themeOpen = false })
     deleteTarget?.let { memo ->
         val localOnly = memo.neverSync
         AlertDialog(
@@ -1157,6 +1162,37 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
 }
 
 @OptIn(ExperimentalLayoutApi::class)
+@Composable private fun ThemePickerDialog(onTheme: (Palette) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = G.bg1.copy(alpha = 0.96f),
+        shape = Glass.card,
+        title = { Text("Theme", color = G.fg) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Themes.all.forEach { theme ->
+                            val active = theme.id == G.palette.id
+                            Row(
+                                Modifier.clip(Glass.pill)
+                                    .background(if (active) G.yellow.copy(alpha = 0.16f) else G.fg.copy(alpha = 0.07f))
+                                    .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
+                                    .clickable { onTheme(theme) }.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(10.dp).clip(CircleShape).background(theme.yellow).border(1.dp, theme.fg.copy(alpha = 0.5f), CircleShape))
+                                Text(" ${theme.name}", color = if (active) G.yellow else G.fg, fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
+                    }
+
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close", color = G.yellow) } }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun CalendarTagSidebar(
     month: YearMonth,
     onMonthChange: (YearMonth) -> Unit,
@@ -1164,8 +1200,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     datesWithMemos: Set<LocalDate>,
     tags: Map<String, Int>,
     onDateClick: (LocalDate) -> Unit,
-    onTagClick: (String) -> Unit,
-    onTheme: (Palette) -> Unit
+    onTagClick: (String) -> Unit
 ) {
     val monthName = month.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())
     Column(
@@ -1228,22 +1263,6 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                         Text("#$tag", color = G.fg, fontSize = 13.sp, maxLines = 1)
                         Text(" $count", color = G.yellow, fontSize = 12.sp)
                     }
-                }
-            }
-        }
-        Text("Theme", color = G.gray, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Themes.all.forEach { theme ->
-                val active = theme.id == G.palette.id
-                Row(
-                    Modifier.clip(Glass.pill)
-                        .background(if (active) G.yellow.copy(alpha = 0.16f) else G.fg.copy(alpha = 0.07f))
-                        .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
-                        .clickable { onTheme(theme) }.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(theme.yellow).border(1.dp, theme.fg.copy(alpha = 0.5f), CircleShape))
-                    Text(" ${theme.name}", color = if (active) G.yellow else G.fg, fontSize = 12.sp, maxLines = 1)
                 }
             }
         }
