@@ -927,7 +927,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Button(enabled = !busy, onClick = onRefresh, shape = Glass.pill, colors = glassButtonColors(), border = Glass.border) { Text("Refresh") }
+                TextButton(enabled = !busy, onClick = onRefresh) { Text("Refresh", color = if (busy) G.gray else G.yellow) }
                 if (searchOpen) {
                     OutlinedTextField(
                         value = searchQuery,
@@ -970,7 +970,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = G.yellow, trackColor = G.fg.copy(alpha = 0.12f))
             Spacer(Modifier.height(12.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 88.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(0.dp), contentPadding = PaddingValues(bottom = 88.dp)) {
                 items(filteredMemos, key = { if (it.offlineOnly) "offline:${it.offlineId ?: it.name}" else "server:${it.name}" }) { memo ->
                     val dismissState = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
                         if (value == SwipeToDismissBoxValue.EndToStart) {
@@ -993,9 +993,12 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                             }
                         }
                     ) {
-                        Box(Modifier.fillMaxWidth().glass().clickable { onOpen(memo) }) {
-                            Column(Modifier.padding(16.dp)) {
-                                Text(memo.snippet.ifBlank { memo.content }, color = G.fg, maxLines = 3)
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .then(if (dismissState.dismissDirection != SwipeToDismissBoxValue.Settled) Modifier.background(G.bg0H) else Modifier)
+                        ) {
+                            Column(Modifier.fillMaxWidth().clickable { onOpen(memo) }.padding(horizontal = 4.dp, vertical = 14.dp)) {
+                                Text(memo.snippet.ifBlank { memo.content }, color = G.fg, maxLines = 2)
                                 val status = when {
                                     memo.neverSync -> "Local only · 9 KiB or larger (never uploaded)"
                                     memo.offlineOnly -> "Saved on this device · waiting to sync"
@@ -1003,6 +1006,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                                 }
                                 Text(status, style = MaterialTheme.typography.labelSmall, color = if (memo.offlineOnly) G.orange else G.gray)
                             }
+                            HorizontalDivider(color = G.fg.copy(alpha = 0.10f))
                         }
                     }
                 }
