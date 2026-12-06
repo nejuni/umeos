@@ -100,11 +100,16 @@ import java.util.zip.ZipOutputStream
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        )
-        setContent { GruvboxTheme { MemosApp() } }
+        G.palette = Themes.byId(getSharedPreferences("umeos_ui", MODE_PRIVATE).getString("theme", null))
+        setContent {
+            val palette = G.palette
+            LaunchedEffect(palette) {
+                val transparent = android.graphics.Color.TRANSPARENT
+                val style = if (palette.light) SystemBarStyle.light(transparent, transparent) else SystemBarStyle.dark(transparent)
+                this@MainActivity.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            GruvboxTheme { MemosApp() }
+        }
     }
 }
 
@@ -753,6 +758,10 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                 user = user!!,
                 memos = if (offlineMode || localMode) memos + pinned.filter { p -> p.key.startsWith("memos/") && memos.none { memoKey(it) == p.key } }.map { it.toMemo() } else memos,
                 pinnedKeys = pinned.map { it.key }.toSet(),
+                onTheme = { palette ->
+                    G.palette = palette
+                    context.getSharedPreferences("umeos_ui", android.content.Context.MODE_PRIVATE).edit().putString("theme", palette.id).apply()
+                },
                 onTogglePin = { memo ->
                     scope.launch {
                         val key = memoKey(memo)
@@ -903,6 +912,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     memos: List<Memo>,
     pinnedKeys: Set<String>,
     onTogglePin: (Memo) -> Unit,
+    onTheme: (Palette) -> Unit,
     busy: Boolean,
     error: String,
     offlineMode: Boolean,
@@ -977,7 +987,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                     datesWithMemos = datesWithMemos,
                     tags = sidebarTags,
                     onDateClick = { date -> selectedDate = date; onSearchQuery(""); searchScope.launch { drawerState.close() } },
-                    onTagClick = { tag -> selectedDate = null; onSearchQuery("#$tag"); searchOpen = true; searchScope.launch { drawerState.close() } }
+                    onTagClick = { tag -> selectedDate = null; onSearchQuery("#$tag"); searchOpen = true; searchScope.launch { drawerState.close() } },
+                    onTheme = onTheme
                 )
               }
             }
@@ -1027,7 +1038,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
             if (searchQuery.isNotBlank()) Text("${filteredMemos.size} found", color = G.gray, modifier = Modifier.padding(top = 4.dp))
             if (onlineSearchBusy) Text("Searching server…", color = G.gray, modifier = Modifier.padding(top = 6.dp))
             if (onlineSearchError.isNotBlank()) Text(onlineSearchError, color = G.orange, modifier = Modifier.padding(top = 6.dp))
-            if (offlineMode) Text("Offline: showing notes saved on this device", color = G.orange, modifier = Modifier.padding(top = 8.dp))
+            if (offlineMode) Text("Offline", color = G.orange, modifier = Modifier.padding(top = 8.dp))
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = G.yellow, trackColor = G.fg.copy(alpha = 0.12f))
             Spacer(Modifier.height(12.dp))
@@ -1072,7 +1083,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                             Column(Modifier.fillMaxWidth().clickable { onOpen(memo) }.padding(horizontal = 4.dp, vertical = 14.dp)) {
                                 Text(memo.snippet.ifBlank { memo.content }, color = G.fg, maxLines = 2)
                                 val status = when {
-                                    memo.neverSync -> "Local only · 9 KiB or larger (never uploaded)"
+                                    memo.neverSync -> "Local only"
                                     memo.offlineOnly -> "Saved on this device · waiting to sync"
                                     else -> "${memo.visibility}  ·  ${memo.createTime}"
                                 }
@@ -1115,14 +1126,11 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
             IconButton(onClick = onAccountAction) {
                 Icon(
                     if (accountActionLabel == "Sign in") Icons.AutoMirrored.Filled.Login else Icons.AutoMirrored.Filled.Logout,
-                    contentDescription = accountActionLabel, tint = G.aqua
+                    contentDescription = accountActionLabel, tint = G.fg
                 )
             }
-            Box(
-                Modifier.size(44.dp).clip(CircleShape).background(G.yellow.copy(alpha = 0.92f)).clickable { onNew() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = "New memo", tint = G.bg0H)
+            IconButton(onClick = onNew) {
+                Icon(Icons.Filled.Add, contentDescription = "New memo", tint = G.yellow)
             }
         }
     }
@@ -1156,7 +1164,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     datesWithMemos: Set<LocalDate>,
     tags: Map<String, Int>,
     onDateClick: (LocalDate) -> Unit,
-    onTagClick: (String) -> Unit
+    onTagClick: (String) -> Unit,
+    onTheme: (Palette) -> Unit
 ) {
     val monthName = month.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())
     Column(
@@ -1197,7 +1206,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                             contentAlignment = Alignment.Center
                         ) {
                             Text(number.toString(), fontSize = 12.sp,
-                                color = if (selected) G.bg0H else if (marked) G.yellow else G.fg4,
+                                color = if (selected) G.onAccent else if (marked) G.yellow else G.fg4,
                                 fontWeight = if (marked || selected) FontWeight.Bold else FontWeight.Normal)
                         }
                     } else Spacer(Modifier.weight(1f).aspectRatio(1f))
@@ -1219,6 +1228,22 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                         Text("#$tag", color = G.fg, fontSize = 13.sp, maxLines = 1)
                         Text(" $count", color = G.yellow, fontSize = 12.sp)
                     }
+                }
+            }
+        }
+        Text("Theme", color = G.gray, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Themes.all.forEach { theme ->
+                val active = theme.id == G.palette.id
+                Row(
+                    Modifier.clip(Glass.pill)
+                        .background(if (active) G.yellow.copy(alpha = 0.16f) else G.fg.copy(alpha = 0.07f))
+                        .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
+                        .clickable { onTheme(theme) }.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(theme.yellow).border(1.dp, theme.fg.copy(alpha = 0.5f), CircleShape))
+                    Text(" ${theme.name}", color = if (active) G.yellow else G.fg, fontSize = 12.sp, maxLines = 1)
                 }
             }
         }
@@ -1279,7 +1304,7 @@ private fun formatAttachmentSize(bytes: Long): String = when {
     val coroutineScope = rememberCoroutineScope()
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var showHeadings by remember { mutableStateOf(false) }
-    val blocks = remember(draft.text) { Markdown.parse(draft.text) }
+    val blocks = remember(draft.text, G.palette) { Markdown.parse(draft.text) }
     LaunchedEffect(editing) {
         if (editing) {
             delay(100)

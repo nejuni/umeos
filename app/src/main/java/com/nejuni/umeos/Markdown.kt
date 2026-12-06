@@ -30,13 +30,13 @@ object Markdown {
     private val fenceRe = Regex("^ {0,3}(`{3,}|~{3,})(.*)\$")
     private val cellSplit = Regex("(?<!\\\\)\\|")
 
-    private val codeStyle = SpanStyle(
+    private val codeStyle get() = SpanStyle(
         fontFamily = FontFamily.Monospace,
         background = G.bg1,
         color = G.orange,
         fontSize = 0.9.em
     )
-    private val linkStyle = SpanStyle(color = G.blue, textDecoration = TextDecoration.Underline)
+    private val linkStyle get() = SpanStyle(color = G.blue, textDecoration = TextDecoration.Underline)
 
     // ---------------------------------------------------------------- blocks
 

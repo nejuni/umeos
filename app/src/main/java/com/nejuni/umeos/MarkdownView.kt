@@ -53,9 +53,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.takeOrElse
 import kotlinx.coroutines.delay
 
-val LocalBodyColor = compositionLocalOf { G.fg }
+val LocalBodyColor = compositionLocalOf { androidx.compose.ui.graphics.Color.Unspecified }
 
 /** Called with the part after '#' of an in-document link. Returns true if it was handled. */
 val LocalAnchorHandler = compositionLocalOf<(String) -> Boolean> { { false } }
@@ -104,7 +105,7 @@ fun BlockView(b: Block) {
         is Block.Heading -> HeadingView(b)
         is Block.Paragraph -> RichText(
             Markdown.inline(b.text),
-            TextStyle(color = LocalBodyColor.current, fontSize = 16.sp, lineHeight = 25.sp)
+            TextStyle(color = LocalBodyColor.current.takeOrElse { G.fg }, fontSize = 16.sp, lineHeight = 25.sp)
         )
         is Block.Code -> CodeView(b)
         is Block.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
@@ -182,8 +183,8 @@ fun CodeView(b: Block.Code) {
             copied = false
         }
     }
-    val shell = remember(b) { ShellHighlight.isShell(b.lang, b.code) }
-    val highlighted = remember(b) { if (shell) ShellHighlight.highlight(b.code) else AnnotatedString(b.code) }
+    val shell = remember(b, G.palette) { ShellHighlight.isShell(b.lang, b.code) }
+    val highlighted = remember(b, G.palette) { if (shell) ShellHighlight.highlight(b.code) else AnnotatedString(b.code) }
     val shape = RoundedCornerShape(14.dp)
     Column(
         Modifier
@@ -282,7 +283,7 @@ private fun ItemsView(b: Block.Items) {
                 RichText(
                     Markdown.inline(item.text),
                     TextStyle(
-                        color = if (done) G.gray else LocalBodyColor.current,
+                        color = if (done) G.gray else LocalBodyColor.current.takeOrElse { G.fg },
                         fontSize = 16.sp,
                         lineHeight = 25.sp,
                         textDecoration = if (done) TextDecoration.LineThrough else null

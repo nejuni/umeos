@@ -48,7 +48,7 @@ fun Modifier.glass(
     .background(tint.copy(alpha = (0.34f * strength).coerceIn(0f, 1f)))
     .background(
         Brush.verticalGradient(
-            listOf(G.fg.copy(alpha = 0.07f * strength), G.fg.copy(alpha = 0.015f * strength))
+            listOf(G.sheen.copy(alpha = 0.07f * strength), G.sheen.copy(alpha = 0.015f * strength))
         )
     )
     .drawBehind {
@@ -56,7 +56,7 @@ fun Modifier.glass(
         if (size.width > inset * 2) {
             drawLine(
                 brush = Brush.horizontalGradient(
-                    listOf(Color.Transparent, G.fg.copy(alpha = 0.22f * strength), Color.Transparent),
+                    listOf(Color.Transparent, G.sheen.copy(alpha = 0.22f * strength), Color.Transparent),
                     startX = inset, endX = size.width - inset
                 ),
                 start = Offset(inset, 0.75.dp.toPx()),
@@ -127,7 +127,7 @@ fun glassButtonColors(): ButtonColors = ButtonDefaults.buttonColors(
 @Composable
 fun accentButtonColors(): ButtonColors = ButtonDefaults.buttonColors(
     containerColor = G.yellow.copy(alpha = 0.92f),
-    contentColor = G.bg0H,
+    contentColor = G.onAccent,
     disabledContainerColor = G.fg.copy(alpha = 0.06f),
     disabledContentColor = G.gray
 )
