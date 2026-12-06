@@ -1,5 +1,6 @@
 package com.nejuni.umeos
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -10,6 +11,12 @@ import android.media.AudioAttributes
 import android.media.ExifInterface
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.view.Gravity
 import android.widget.FrameLayout
 import android.widget.VideoView
@@ -25,6 +32,8 @@ import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -51,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -59,6 +69,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.max
@@ -108,6 +119,33 @@ fun openAttachmentExternally(context: Context, attachment: Attachment, file: Fil
     context.startActivity(Intent.createChooser(intent, title))
 }
 
+private fun safeFileName(attachment: Attachment): String =
+    attachment.filename.substringAfterLast('/').substringAfterLast('\\').ifBlank { "attachment" }
+
+/** Copies [file] into the public Downloads folder (Android 10+, no permission needed). */
+private fun saveToDownloads(context: Context, file: File, name: String, mime: String): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    val resolver = context.contentResolver
+    val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, name)
+        put(MediaStore.Downloads.MIME_TYPE, mime)
+        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+        put(MediaStore.Downloads.IS_PENDING, 1)
+    }
+    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+    try {
+        val out = resolver.openOutputStream(uri) ?: error("Cannot write to Downloads")
+        out.use { o -> file.inputStream().use { it.copyTo(o) } }
+        values.clear()
+        values.put(MediaStore.Downloads.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        return true
+    } catch (e: Exception) {
+        resolver.delete(uri, null, null)
+        throw e
+    }
+}
+
 private fun Context.findActivity(): ComponentActivity? {
     var c: Context? = this
     while (c is ContextWrapper) {
@@ -152,6 +190,51 @@ fun MediaViewer(
     if (items.isEmpty()) { LaunchedEffect(Unit) { onClose() }; return }
     var index by remember { mutableIntStateOf(startIndex.coerceIn(0, items.lastIndex)) }
     val item = items[index]
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var pendingFile by remember { mutableStateOf<File?>(null) }
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(item.type.ifBlank { "application/octet-stream" })
+    ) { target ->
+        val src = pendingFile
+        pendingFile = null
+        if (target != null && src != null) scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(target)?.use { o -> src.inputStream().use { it.copyTo(o) } }
+                }
+                Toast.makeText(context, "Saved", Toast.LENGTH_SHORT).show()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Could not save file", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val download: () -> Unit = {
+        if (!saving) scope.launch {
+            saving = true
+            try {
+                val file = loader.download(item)
+                val name = safeFileName(item)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val mime = item.type.ifBlank { "application/octet-stream" }
+                    val ok = withContext(Dispatchers.IO) { saveToDownloads(context, file, name, mime) }
+                    Toast.makeText(context, if (ok) "Saved to Downloads: $name" else "Could not save file", Toast.LENGTH_LONG).show()
+                } else {
+                    pendingFile = file
+                    picker.launch(name)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Download failed", Toast.LENGTH_LONG).show()
+            } finally {
+                saving = false
+            }
+        }
+    }
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
@@ -162,16 +245,17 @@ fun MediaViewer(
                     MediaKind.IMAGE -> ImagePane(item, loader, onExternal)
                     MediaKind.VIDEO -> VideoPane(item, loader)
                     MediaKind.AUDIO -> AudioPane(item, loader)
-                    null -> Unit
+                    null -> FilePane(item)
                 }
             }
             Row(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding()
-                    .padding(horizontal = 10.dp, vertical = 8.dp).glass(Glass.bar)
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .clip(Glass.bar).background(Color.Black.copy(alpha = 0.6f)).glass(Glass.bar)
+                    .padding(horizontal = 2.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close", tint = G.fg) }
+                IconButton(onClick = onClose, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.Close, "Close", tint = G.fg) }
                 Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                     Text(item.filename, color = G.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                     Text(
@@ -180,10 +264,14 @@ fun MediaViewer(
                     )
                 }
                 if (items.size > 1) {
-                    IconButton(onClick = { index = (index - 1 + items.size) % items.size }) { Icon(Icons.Filled.ChevronLeft, "Previous", tint = G.fg) }
-                    IconButton(onClick = { index = (index + 1) % items.size }) { Icon(Icons.Filled.ChevronRight, "Next", tint = G.fg) }
+                    IconButton(onClick = { index = (index - 1 + items.size) % items.size }, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.ChevronLeft, "Previous", tint = G.fg) }
+                    IconButton(onClick = { index = (index + 1) % items.size }, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.ChevronRight, "Next", tint = G.fg) }
                 }
-                IconButton(onClick = { onExternal(item) }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open with another app", tint = G.yellow) }
+                IconButton(onClick = download, enabled = !saving, modifier = Modifier.size(42.dp)) {
+                    if (saving) CircularProgressIndicator(color = G.yellow, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                    else Icon(Icons.Filled.FileDownload, "Download", tint = G.yellow)
+                }
+                IconButton(onClick = { onExternal(item) }, modifier = Modifier.size(42.dp)) { Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open with another app", tint = G.fg) }
             }
         }
     }
@@ -216,7 +304,7 @@ private fun TransportBar(
     onSeek: (Int) -> Unit
 ) {
     var dragging by remember { mutableStateOf<Float?>(null) }
-    Column(modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp).navigationBarsPadding().glass(Glass.card).padding(horizontal = 12.dp, vertical = 8.dp)) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp).navigationBarsPadding().clip(Glass.card).background(Color.Black.copy(alpha = 0.5f)).glass(Glass.card).padding(horizontal = 12.dp, vertical = 8.dp)) {
         Slider(
             value = (dragging ?: position.toFloat()).coerceIn(0f, max(duration, 1).toFloat()),
             onValueChange = { dragging = it },
@@ -240,6 +328,28 @@ private fun TransportBar(
             IconButton(onClick = { onSeek((position + 10_000).coerceAtMost(max(duration, 1))) }, enabled = enabled) { Icon(Icons.Filled.Forward10, "Forward 10 seconds", tint = G.fg) }
             Spacer(Modifier.weight(1f))
             Text(formatTime(duration), color = G.fg4, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(56.dp), textAlign = TextAlign.End)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Other files
+
+@Composable
+private fun FilePane(item: Attachment) {
+    Centered {
+        Column(
+            Modifier.glass(Glass.card).padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(Modifier.size(96.dp).glass(Glass.pill, tint = G.yellow, strength = 1.4f), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Description, null, tint = G.yellow, modifier = Modifier.size(48.dp))
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(item.filename, color = G.fg, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+            Text("${item.type} · ${formatAttachmentSize(item.size)}", color = G.gray, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(12.dp))
+            Text("No preview for this file type. Use the buttons at the top to download or open it.", color = G.fg4, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
         }
     }
 }

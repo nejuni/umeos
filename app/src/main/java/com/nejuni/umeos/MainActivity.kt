@@ -1351,8 +1351,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
 @Composable private fun AttachmentStrip(attachments: List<Attachment>, onClick: (Attachment) -> Unit) {
     if (attachments.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).glass(Glass.small).padding(vertical = 6.dp)) {
-        Text("Attachments · tap to play or open", color = G.gray, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Attachments · tap to open", color = G.gray, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             attachments.forEach { attachment ->
                 val mime = attachment.type.lowercase()
                 val kind = when {
@@ -1375,7 +1375,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     }
 }
 
-private fun formatAttachmentSize(bytes: Long): String = when {
+internal fun formatAttachmentSize(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"
     bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
     bytes < 1024L * 1024L * 1024L -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
@@ -1457,7 +1457,7 @@ private fun formatAttachmentSize(bytes: Long): String = when {
     var showHeadings by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var viewerIndex by remember { mutableStateOf<Int?>(null) }
-    val playable = remember(attachments) { attachments.filter { mediaKindOf(it) != null } }
+    val playable = attachments
     val openExternally: (Attachment) -> Unit = { attachment ->
         coroutineScope.launch {
             try {
@@ -1472,7 +1472,7 @@ private fun formatAttachmentSize(bytes: Long): String = when {
     }
     val onAttachmentClick: (Attachment) -> Unit = { attachment ->
         val at = playable.indexOfFirst { it.name == attachment.name && it.filename == attachment.filename }
-        if (at >= 0) viewerIndex = at else openExternally(attachment)
+        viewerIndex = if (at >= 0) at else 0
     }
     val parsed = remember(draft.text, G.palette) { Markdown.parseWithRanges(draft.text) }
     val blocks = parsed.first
