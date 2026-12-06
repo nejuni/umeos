@@ -1,9 +1,12 @@
 package com.nejuni.umeos
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 
 object G {
     val bg0H = Color(0xFF1D2021)
@@ -34,10 +37,21 @@ private val scheme = darkColorScheme(
     onSurface = G.fg,
     surfaceVariant = G.bg1,
     onSurfaceVariant = G.fg4,
-    outline = G.bg3
+    outline = G.bg3,
+    error = G.red,
+    surfaceContainer = G.bg1,
+    surfaceContainerHigh = G.bg1
+)
+
+private val shapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(32.dp)
 )
 
 @Composable
 fun GruvboxTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = scheme, content = content)
+    MaterialTheme(colorScheme = scheme, shapes = shapes, content = content)
 }

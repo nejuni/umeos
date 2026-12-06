@@ -175,7 +175,8 @@ fun FormatBar(onEdit: ((TextFieldValue) -> TextFieldValue) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .background(G.bg1)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .glass(Glass.bar)
             .horizontalScroll(rememberScrollState())
     ) {
         tools.forEach { t ->

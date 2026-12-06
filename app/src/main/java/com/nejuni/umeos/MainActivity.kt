@@ -12,6 +12,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -34,6 +36,7 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -535,7 +538,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
         selected = null
         error = ""
     }
-    Surface(Modifier.fillMaxSize(), color = G.bg0H, contentColor = G.fg) {
+    Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = G.fg) {
+      GlassBackdrop {
         when {
             user == null && busy -> ConnectingScreen()
             user == null -> ConnectScreen(
@@ -759,6 +763,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                 }
             )
         }
+      }
     }
 }
 
@@ -773,10 +778,11 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     onLocal: () -> Unit,
     onConnect: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(18.dp), contentAlignment = Alignment.Center) {
+    Column(Modifier.glass().verticalScroll(rememberScrollState()).padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Connect to Memos", style = MaterialTheme.typography.headlineMedium, color = G.yellow)
         Text("Enter your server URL and Personal Access Token.", color = G.fg4)
-        OutlinedTextField(base, onBase, label = { Text("Server URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(base, onBase, label = { Text("Server URL") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
         OutlinedTextField(
             pat,
             onPat,
@@ -784,26 +790,28 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
             placeholder = { Text("Change password") },
             visualTransformation = PasswordVisualTransformation(),
             singleLine = true,
+            shape = Glass.small,
+            colors = glassFieldColors(),
             modifier = Modifier.fillMaxWidth()
         )
-        Button(enabled = !busy && base.isNotBlank() && (pat.isNotBlank() || hasSavedToken), onClick = onConnect) {
+        Button(enabled = !busy && base.isNotBlank() && (pat.isNotBlank() || hasSavedToken), onClick = onConnect, shape = Glass.pill, colors = accentButtonColors(), modifier = Modifier.fillMaxWidth()) {
             Text(if (busy) "Connecting…" else "Verify and connect")
         }
-        OutlinedButton(enabled = !busy, onClick = onLocal) { Text("Continue with local notes") }
+        Button(enabled = !busy, onClick = onLocal, shape = Glass.pill, colors = glassButtonColors(), border = Glass.border, modifier = Modifier.fillMaxWidth()) { Text("Continue with local notes") }
         Text("Local notes are stored only in this app. When you sign in, notes up to 9 KiB will sync to Memos; larger notes stay on this device.", color = G.gray, style = MaterialTheme.typography.bodySmall)
         Text("Default: http://localhost:5230/. On an emulator reaching your computer, use http://10.0.2.2:5230. On a phone, use your server LAN URL or HTTPS.", color = G.gray, style = MaterialTheme.typography.bodySmall)
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
     }
+    }
 }
 
 @Composable private fun ConnectingScreen() {
-    Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp),
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text("Reconnecting to Memos…", style = MaterialTheme.typography.headlineSmall, color = G.yellow)
-        Spacer(Modifier.height(16.dp))
-        LinearProgressIndicator(Modifier.fillMaxWidth())
+    Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(Modifier.glass().padding(24.dp)) {
+            Text("Reconnecting to Memos…", style = MaterialTheme.typography.headlineSmall, color = G.yellow)
+            Spacer(Modifier.height(16.dp))
+            LinearProgressIndicator(Modifier.fillMaxWidth(), color = G.yellow, trackColor = G.fg.copy(alpha = 0.12f))
+        }
     }
 }
 
@@ -868,7 +876,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(drawerContainerColor = G.bg0H, drawerContentColor = G.fg) {
+            ModalDrawerSheet(drawerContainerColor = G.bg0H.copy(alpha = 0.86f), drawerContentColor = G.fg, drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)) {
                 CalendarTagSidebar(
                     month = displayedMonth,
                     onMonthChange = { displayedMonth = it },
@@ -883,13 +891,18 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     ) {
     Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(
+                Modifier.fillMaxWidth().glass(Glass.bar).padding(horizontal = 18.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Column(Modifier.clickable { searchScope.launch { drawerState.open() } }) {
                     Text("umeos", style = MaterialTheme.typography.headlineMedium, color = G.yellow)
-                    Text(user.displayName.ifBlank { user.username }, color = G.gray)
+                    Text(user.displayName.ifBlank { user.username }, color = G.fg4)
                 }
-                TextButton(onClick = onAccountAction) { Text(accountActionLabel) }
+                TextButton(onClick = onAccountAction) { Text(accountActionLabel, color = G.aqua) }
             }
+            Spacer(Modifier.height(10.dp))
             selectedDate?.let { date ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Created ${date}", color = G.yellow)
@@ -897,13 +910,15 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(enabled = !busy, onClick = onRefresh) { Text("Refresh") }
+                Button(enabled = !busy, onClick = onRefresh, shape = Glass.pill, colors = glassButtonColors(), border = Glass.border) { Text("Refresh") }
                 if (searchOpen) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = onSearchQuery,
                         modifier = Modifier.weight(1f).padding(start = 10.dp).focusRequester(searchFocusRequester),
                         singleLine = true,
+                        shape = Glass.pill,
+                        colors = glassFieldColors(),
                         placeholder = { Text("Search notes") },
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         trailingIcon = {
@@ -936,8 +951,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
             if (onlineSearchError.isNotBlank()) Text(onlineSearchError, color = G.orange, modifier = Modifier.padding(top = 6.dp))
             if (offlineMode) Text("Offline: showing notes saved on this device", color = G.orange, modifier = Modifier.padding(top = 8.dp))
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
-            HorizontalDivider(Modifier.padding(vertical = 12.dp), color = G.bg2)
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = G.yellow, trackColor = G.fg.copy(alpha = 0.12f))
+            Spacer(Modifier.height(12.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 88.dp)) {
                 items(filteredMemos, key = { if (it.offlineOnly) "offline:${it.offlineId ?: it.name}" else "server:${it.name}" }) { memo ->
                     val dismissState = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
@@ -952,7 +967,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                         enableDismissFromEndToStart = true,
                         backgroundContent = {
                             Row(
-                                Modifier.fillMaxSize().background(G.bg0H).padding(end = 22.dp),
+                                Modifier.fillMaxSize().clip(Glass.card).background(G.red.copy(alpha = 0.16f)).padding(end = 22.dp),
                                 horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -961,8 +976,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                             }
                         }
                     ) {
-                        ElevatedCard(onClick = { onOpen(memo) }, modifier = Modifier.fillMaxWidth(), colors = CardDefaults.elevatedCardColors(containerColor = G.bg1)) {
-                            Column(Modifier.padding(14.dp)) {
+                        Box(Modifier.fillMaxWidth().glass().clickable { onOpen(memo) }) {
+                            Column(Modifier.padding(16.dp)) {
                                 Text(memo.snippet.ifBlank { memo.content }, color = G.fg, maxLines = 3)
                                 val status = when {
                                     memo.neverSync -> "Local only · 9 KiB or larger (never uploaded)"
@@ -977,15 +992,18 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                 if (filteredMemos.isEmpty()) item { Text(if (searchQuery.isBlank() && selectedDate == null) "No notes yet." else "No notes match this filter.", color = G.gray, modifier = Modifier.padding(16.dp)) }
             }
         }
-        FloatingActionButton(onClick = onNew, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp), containerColor = G.yellow, contentColor = G.bg0) {
+        FloatingActionButton(onClick = onNew, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp), shape = Glass.bar, containerColor = G.yellow.copy(alpha = 0.92f), contentColor = G.bg0H,
+            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp)) {
             Icon(Icons.Filled.Add, contentDescription = "New memo")
         }
         if (offlineMode) {
             ExtendedFloatingActionButton(
                 onClick = onExport,
                 modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
-                containerColor = G.bg1,
+                shape = Glass.bar,
+                containerColor = G.bg1.copy(alpha = 0.78f),
                 contentColor = G.yellow,
+                elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
                 icon = { Icon(Icons.Filled.FileDownload, contentDescription = null) },
                 text = { Text("Export") }
             )
@@ -996,6 +1014,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
         val localOnly = memo.neverSync
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
+            containerColor = G.bg1.copy(alpha = 0.94f),
+            shape = Glass.card,
             title = { Text("Delete note?") },
             text = {
                 Text(if (localOnly) "Delete this local-only copy from this device? No server request will be made for the note."
@@ -1046,11 +1066,11 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                         val selected = date == selectedDate
                         Box(
                             Modifier.weight(1f).aspectRatio(1f).padding(2.dp)
-                                .background(if (selected) G.yellow else if (marked) G.bg2 else G.bg0, MaterialTheme.shapes.small)
+                                .clip(MaterialTheme.shapes.small).background(if (selected) G.yellow.copy(alpha = 0.92f) else if (marked) G.yellow.copy(alpha = 0.16f) else G.fg.copy(alpha = 0.05f))
                                 .clickable { onDateClick(date) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(number.toString(), color = if (selected) G.bg0 else if (marked) G.yellow else G.fg4,
+                            Text(number.toString(), color = if (selected) G.bg0H else if (marked) G.yellow else G.fg4,
                                 fontWeight = if (marked || selected) FontWeight.Bold else FontWeight.Normal)
                         }
                     } else Spacer(Modifier.weight(1f).aspectRatio(1f))
@@ -1058,7 +1078,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
             }
         }
         Text("Yellow dates have notes created on that day.", color = G.gray, style = MaterialTheme.typography.bodySmall)
-        HorizontalDivider(color = G.bg2, modifier = Modifier.padding(vertical = 4.dp))
+        HorizontalDivider(color = G.fg.copy(alpha = 0.12f), modifier = Modifier.padding(vertical = 4.dp))
         Text("Tags", style = MaterialTheme.typography.titleLarge, color = G.yellow)
         if (tags.isEmpty()) {
             Text("No tags available.", color = G.gray)
@@ -1079,7 +1099,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
 
 @Composable private fun AttachmentStrip(attachments: List<Attachment>, onClick: (Attachment) -> Unit) {
     if (attachments.isEmpty()) return
-    Column(Modifier.fillMaxWidth().background(G.bg0H).padding(vertical = 6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).glass(Glass.small).padding(vertical = 6.dp)) {
         Text("Attachments · tap to open", color = G.gray, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             attachments.forEach { attachment ->
@@ -1090,10 +1110,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                     mime.startsWith("audio/") -> "AUDIO"
                     else -> "FILE"
                 }
-                Surface(
-                    modifier = Modifier.widthIn(max = 240.dp).clickable { onClick(attachment) },
-                    color = G.bg1,
-                    shape = MaterialTheme.shapes.small
+                Box(
+                    modifier = Modifier.widthIn(max = 240.dp).glass(Glass.small, strength = 0.8f).clickable { onClick(attachment) }
                 ) {
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Text(kind, color = G.yellow, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
@@ -1142,7 +1160,7 @@ private fun formatAttachmentSize(bytes: Long): String = when {
         }
     }
     Column(
-        Modifier.fillMaxSize().imePadding().statusBarsPadding().navigationBarsPadding().background(G.bg0H)
+        Modifier.fillMaxSize().imePadding().statusBarsPadding().navigationBarsPadding()
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.S) {
                     onSave()
@@ -1150,17 +1168,17 @@ private fun formatAttachmentSize(bytes: Long): String = when {
                 } else false
             }
     ) {
-        Row(Modifier.fillMaxWidth().height(52.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).glass(Glass.bar).height(52.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             IconButton(onClick = { keyboard?.hide(); onBack() }) { Icon(Icons.Filled.ArrowBack, "Back", tint = G.fg) }
             Text("${if (draft.text.isBlank()) "New memo" else "Edit memo"}${if (busy) " · Saving…" else ""}", modifier = Modifier.weight(1f).padding(top = 14.dp), color = G.fg)
             IconButton(onClick = { showHeadings = true }) { Icon(Icons.Filled.Toc, "Go to heading", tint = G.fg) }
             IconButton(onClick = { onToggle(); if (editing) { focusManager.clearFocus(); keyboard?.hide() } }) {
                 Icon(if (editing) Icons.Filled.Visibility else Icons.Filled.Edit, if (editing) "Preview" else "Edit", tint = G.yellow)
             }
-            TextButton(enabled = !busy && draft.text.isNotBlank(), onClick = onSave) { Text("Save") }
+            TextButton(enabled = !busy && draft.text.isNotBlank(), onClick = onSave) { Text("Save", color = if (!busy && draft.text.isNotBlank()) G.aqua else G.gray) }
         }
         AttachmentStrip(attachments, onAttachmentClick)
-        Box(Modifier.weight(1f).fillMaxWidth().background(G.bg0)) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).glass(strength = 0.7f)) {
             if (editing) {
                 EditorView(draft, { onDraft(draft, it) }, scroll, focus, layout, { layout = it })
             } else {
@@ -1174,7 +1192,8 @@ private fun formatAttachmentSize(bytes: Long): String = when {
         val headings = blocks.withIndex().filter { it.value is Block.Heading }
         AlertDialog(
             onDismissRequest = { showHeadings = false },
-            containerColor = G.bg1,
+            containerColor = G.bg1.copy(alpha = 0.94f),
+            shape = Glass.card,
             title = { Text("Headings", color = G.fg) },
             text = {
                 if (headings.isEmpty()) Text("No headings yet. Start a line with #.", color = G.fg4)
