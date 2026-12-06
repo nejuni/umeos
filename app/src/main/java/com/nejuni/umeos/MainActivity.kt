@@ -53,6 +53,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.border
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
@@ -882,7 +884,15 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(drawerContainerColor = G.bg0H, drawerContentColor = G.fg, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)) {
+            ModalDrawerSheet(
+                modifier = Modifier.width(272.dp),
+                drawerContainerColor = Color.Transparent,
+                drawerContentColor = G.fg,
+                drawerShape = androidx.compose.ui.graphics.RectangleShape,
+                drawerTonalElevation = 0.dp,
+                windowInsets = WindowInsets(0, 0, 0, 0)
+            ) {
+              Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(10.dp)) {
                 CalendarTagSidebar(
                     month = displayedMonth,
                     onMonthChange = { displayedMonth = it },
@@ -892,6 +902,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                     onDateClick = { date -> selectedDate = date; onSearchQuery(""); searchScope.launch { drawerState.close() } },
                     onTagClick = { tag -> selectedDate = null; onSearchQuery("#$tag"); searchOpen = true; searchScope.launch { drawerState.close() } }
                 )
+              }
             }
         }
     ) {
@@ -1037,6 +1048,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun CalendarTagSidebar(
     month: YearMonth,
     onMonthChange: (YearMonth) -> Unit,
@@ -1046,23 +1058,30 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     onDateClick: (LocalDate) -> Unit,
     onTagClick: (String) -> Unit
 ) {
+    val monthName = month.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())
     Column(
-        Modifier.fillMaxSize().widthIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        Modifier.fillMaxSize().glass(Glass.card, tint = G.bg0H, strength = 1.9f)
+            .verticalScroll(rememberScrollState()).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Calendar", style = MaterialTheme.typography.titleLarge, color = G.yellow)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = { onMonthChange(month.minusMonths(1)) }) { Text("‹", color = G.yellow, style = MaterialTheme.typography.titleLarge) }
-            Text(month.toString(), color = G.fg, fontWeight = FontWeight.SemiBold)
-            TextButton(onClick = { onMonthChange(month.plusMonths(1)) }) { Text("›", color = G.yellow, style = MaterialTheme.typography.titleLarge) }
+            Text("$monthName ${month.year}", color = G.yellow, style = MaterialTheme.typography.titleMedium)
+            Row {
+                Text("‹", color = G.fg4, style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.clickable { onMonthChange(month.minusMonths(1)) }.padding(horizontal = 10.dp))
+                Text("›", color = G.fg4, style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.clickable { onMonthChange(month.plusMonths(1)) }.padding(horizontal = 10.dp))
+            }
         }
         Row(Modifier.fillMaxWidth()) {
             listOf("S", "M", "T", "W", "T", "F", "S").forEach { day ->
-                Text(day, modifier = Modifier.weight(1f), color = G.gray, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text(day, modifier = Modifier.weight(1f), color = G.gray, style = MaterialTheme.typography.labelSmall,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
         val firstOffset = month.atDay(1).dayOfWeek.value % 7
-        repeat(6) { week ->
+        val weeks = (firstOffset + month.lengthOfMonth() + 6) / 7
+        repeat(weeks) { week ->
             Row(Modifier.fillMaxWidth()) {
                 repeat(7) { weekday ->
                     val number = week * 7 + weekday - firstOffset + 1
@@ -1071,32 +1090,35 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                         val marked = date in datesWithMemos
                         val selected = date == selectedDate
                         Box(
-                            Modifier.weight(1f).aspectRatio(1f).padding(2.dp)
-                                .clip(MaterialTheme.shapes.small).background(if (selected) G.yellow.copy(alpha = 0.92f) else if (marked) G.yellow.copy(alpha = 0.16f) else G.fg.copy(alpha = 0.05f))
+                            Modifier.weight(1f).aspectRatio(1f).padding(1.5.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .background(if (selected) G.yellow.copy(alpha = 0.92f) else if (marked) G.yellow.copy(alpha = 0.16f) else Color.Transparent)
                                 .clickable { onDateClick(date) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(number.toString(), color = if (selected) G.bg0H else if (marked) G.yellow else G.fg4,
+                            Text(number.toString(), fontSize = 12.sp,
+                                color = if (selected) G.bg0H else if (marked) G.yellow else G.fg4,
                                 fontWeight = if (marked || selected) FontWeight.Bold else FontWeight.Normal)
                         }
                     } else Spacer(Modifier.weight(1f).aspectRatio(1f))
                 }
             }
         }
-        Text("Yellow dates have notes created on that day.", color = G.gray, style = MaterialTheme.typography.bodySmall)
-        HorizontalDivider(color = G.fg.copy(alpha = 0.12f), modifier = Modifier.padding(vertical = 4.dp))
-        Text("Tags", style = MaterialTheme.typography.titleLarge, color = G.yellow)
+        Text("Tags", color = G.gray, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
         if (tags.isEmpty()) {
-            Text("No tags available.", color = G.gray)
+            Text("No tags available.", color = G.gray, style = MaterialTheme.typography.bodySmall)
         } else {
-            tags.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).forEach { (tag, count) ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { onTagClick(tag) }.padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("#$tag", color = G.fg, maxLines = 1)
-                    Text(count.toString(), color = G.yellow, style = MaterialTheme.typography.labelMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                tags.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).forEach { (tag, count) ->
+                    Row(
+                        Modifier.clip(Glass.pill).background(G.fg.copy(alpha = 0.07f))
+                            .border(1.dp, G.fg.copy(alpha = 0.14f), Glass.pill)
+                            .clickable { onTagClick(tag) }.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("#$tag", color = G.fg, fontSize = 13.sp, maxLines = 1)
+                        Text(" $count", color = G.yellow, fontSize = 12.sp)
+                    }
                 }
             }
         }
