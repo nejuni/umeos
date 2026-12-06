@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Toc
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Delete
@@ -461,6 +462,30 @@ private class MemosApi(private val base: String, private val pat: String) {
         request("/api/${memo.name}?update_mask=content", "PATCH", encoded)
     }
     suspend fun deleteMemo(name: String) = withContext(Dispatchers.IO) { request("/api/$name", "DELETE") }
+
+    /** Comments are memos whose `parent` is [parentName] (see docs/16, section 11). Oldest first. */
+    suspend fun comments(parentName: String): List<Memo> = withContext(Dispatchers.IO) {
+        val results = linkedMapOf<String, Memo>()
+        val seen = mutableSetOf<String>()
+        var token: String? = null
+        do {
+            val url = (base.trimEnd('/') + "/api/memos").toHttpUrl().newBuilder()
+                .addQueryParameter("pageSize", "100")
+                .addQueryParameter("orderBy", "create_time asc")
+                .addQueryParameter("state", "NORMAL")
+                .addQueryParameter("filter", "parent == \"$parentName\"")
+            token?.let { url.addQueryParameter("pageToken", it) }
+            val page = json.decodeFromString<MemoList>(request(url.build().toString()))
+            page.memos.forEach { results[it.name] = it }
+            token = page.nextPageToken.takeIf { it.isNotBlank() && seen.add(it) }
+        } while (token != null)
+        results.values.toList()
+    }
+
+    suspend fun addComment(parentName: String, content: String, visibility: String): Memo = withContext(Dispatchers.IO) {
+        val body = json.encodeToString(mapOf("parent" to parentName, "content" to content, "visibility" to visibility))
+        json.decodeFromString<Memo>(request("/api/memos", "POST", body))
+    }
 }
 
 private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
@@ -600,6 +625,29 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
             }
         }
     }
+    var comments by remember { mutableStateOf<List<Memo>>(emptyList()) }
+    var commentsOpen by remember { mutableStateOf(false) }
+    var commentsBusy by remember { mutableStateOf(false) }
+    var commentsError by remember { mutableStateOf("") }
+    val commentsEnabled = selected?.let { it.name.startsWith("memos/") && !it.offlineOnly } == true && !localMode && !offlineMode
+    LaunchedEffect(selected?.name) {
+        comments = emptyList(); commentsOpen = false; commentsError = ""
+    }
+    LaunchedEffect(commentsOpen, selected?.name, commentsEnabled) {
+        val parent = selected?.name
+        if (commentsOpen && commentsEnabled && parent != null) {
+            commentsBusy = true; commentsError = ""
+            try {
+                comments = MemosApi(base, pat).comments(parent)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                commentsError = e.message ?: "Could not load comments"
+            } finally {
+                commentsBusy = false
+            }
+        }
+    }
     BackHandler(enabled = selected != null) {
         selected = null
         error = ""
@@ -657,6 +705,46 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                 busy = busy,
                 error = error,
                 attachments = selected?.attachments.orEmpty(),
+                comments = CommentsUi(
+                    enabled = commentsEnabled,
+                    open = commentsOpen,
+                    items = comments,
+                    busy = commentsBusy,
+                    error = commentsError,
+                    onToggle = { commentsOpen = !commentsOpen },
+                    onAdd = { text, onDone ->
+                        val parent = selected
+                        if (parent != null) scope.launch {
+                            commentsBusy = true; commentsError = ""
+                            try {
+                                val created = MemosApi(base, pat).addComment(parent.name, text, parent.visibility)
+                                comments = comments + created
+                                onDone()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                commentsError = e.message ?: "Could not add comment"
+                            } finally {
+                                commentsBusy = false
+                            }
+                        }
+                    },
+                    onDelete = { comment ->
+                        val before = comments
+                        comments = comments.filter { it.name != comment.name }
+                        commentsError = ""
+                        scope.launch {
+                            try {
+                                MemosApi(base, pat).deleteMemo(comment.name)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                comments = before
+                                commentsError = e.message ?: "Could not delete comment"
+                            }
+                        }
+                    }
+                ),
                 onAttachmentClick = { attachment ->
                     run {
                         val file = MemosApi(base, pat).downloadAttachment(attachment, File(context.cacheDir, "attachments"))
@@ -1295,6 +1383,8 @@ private fun formatAttachmentSize(bytes: Long): String = when {
     onBack: () -> Unit,
     onHeadings: () -> Unit,
     onToggle: () -> Unit,
+    commentsOpen: Boolean,
+    onComments: () -> Unit,
     onSave: () -> Unit
 ) {
     Row(
@@ -1332,6 +1422,15 @@ private fun formatAttachmentSize(bytes: Long): String = when {
                     modifier = Modifier.size(22.dp)
                 )
             }
+            Box(
+                Modifier.size(38.dp).clip(CircleShape)
+                    .then(
+                        if (commentsOpen) Modifier.background(G.fg.copy(alpha = 0.16f)).border(1.dp, G.fg.copy(alpha = 0.32f), CircleShape)
+                        else Modifier
+                    )
+                    .clickable(onClick = onComments),
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Filled.ChatBubbleOutline, "Comments", tint = G.fg, modifier = Modifier.size(22.dp)) }
         }
         Spacer(Modifier.width(8.dp))
         Box(
@@ -1353,6 +1452,7 @@ private fun formatAttachmentSize(bytes: Long): String = when {
     busy: Boolean,
     error: String,
     attachments: List<Attachment>,
+    comments: CommentsUi,
     onAttachmentClick: (Attachment) -> Unit,
     onBack: () -> Unit,
     onSave: () -> Unit
@@ -1388,13 +1488,27 @@ private fun formatAttachmentSize(bytes: Long): String = when {
             canSave = !busy && draft.text.isNotBlank(),
             onBack = { keyboard?.hide(); onBack() },
             onHeadings = { showHeadings = true },
-            onToggle = { onToggle(); if (editing) { focusManager.clearFocus(); keyboard?.hide() } },
+            onToggle = {
+                if (!editing && comments.open) comments.onToggle()
+                onToggle()
+                if (editing) { focusManager.clearFocus(); keyboard?.hide() }
+            },
+            commentsOpen = comments.open,
+            onComments = {
+                if (!comments.open && editing) { focusManager.clearFocus(); keyboard?.hide(); onToggle() }
+                comments.onToggle()
+            },
             onSave = onSave
         )
         AttachmentStrip(attachments, onAttachmentClick)
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).glass(strength = 0.8f)) {
             if (editing) {
                 EditorView(draft, { onDraft(draft, it) }, scroll, focus, layout, { layout = it })
+            } else if (comments.open) {
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) { MarkdownPreview(blocks, listState) }
+                    CommentsPanel(comments, Modifier.weight(1.2f))
+                }
             } else {
                 MarkdownPreview(blocks, listState)
             }
