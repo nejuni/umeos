@@ -125,11 +125,25 @@ jobs:
           done
           ls -lh dist
 
-      - name: Upload APK artifacts
+      - name: Upload arm64-v8a APK
         uses: actions/upload-artifact@v7
         with:
-          name: umeos-v${{ steps.version.outputs.name }}-apks
-          path: dist/*.apk
+          path: dist/umeos-v${{ steps.version.outputs.name }}-arm64-v8a.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload armeabi-v7a APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/umeos-v${{ steps.version.outputs.name }}-armeabi-v7a.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload universal APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/umeos-v${{ steps.version.outputs.name }}-universal.apk
+          archive: false
           if-no-files-found: error
 
       - name: Publish GitHub Release

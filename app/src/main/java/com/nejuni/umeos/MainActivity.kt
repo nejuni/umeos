@@ -1037,8 +1037,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
             }
             if (searchQuery.isNotBlank()) Text("${filteredMemos.size} found", color = G.gray, modifier = Modifier.padding(top = 4.dp))
             if (onlineSearchBusy) Text("Searching server…", color = G.gray, modifier = Modifier.padding(top = 6.dp))
-            if (onlineSearchError.isNotBlank()) Text(onlineSearchError, color = G.orange, modifier = Modifier.padding(top = 6.dp))
-            if (offlineMode) Text("Offline", color = G.orange, modifier = Modifier.padding(top = 8.dp))
+            if (onlineSearchError.isNotBlank()) Text(onlineSearchError, color = G.yellow, modifier = Modifier.padding(top = 6.dp))
+            if (offlineMode) Text("Offline", color = G.yellow, modifier = Modifier.padding(top = 8.dp))
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = G.yellow, trackColor = G.fg.copy(alpha = 0.12f))
             Spacer(Modifier.height(12.dp))
@@ -1089,7 +1089,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (isPinned) Icon(Icons.Filled.PushPin, contentDescription = "Pinned", tint = G.yellow, modifier = Modifier.size(13.dp).padding(end = 3.dp))
-                                    Text(status, style = MaterialTheme.typography.labelSmall, color = if (memo.offlineOnly) G.orange else G.gray)
+                                    Text(status, style = MaterialTheme.typography.labelSmall, color = if (memo.offlineOnly) G.yellow else G.gray)
                                 }
                             }
                             HorizontalDivider(color = G.fg.copy(alpha = 0.10f))

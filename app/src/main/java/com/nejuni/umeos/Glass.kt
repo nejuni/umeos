@@ -78,10 +78,10 @@ fun GlassBackdrop(content: @Composable BoxScope.() -> Unit) {
                 val w = size.width
                 val h = size.height
                 val orbs = listOf(
-                    Triple(G.orange.copy(alpha = 0.16f), Offset(w * 0.05f, h * 0.10f), w * 0.85f),
+                    Triple(G.yellow.copy(alpha = 0.16f), Offset(w * 0.05f, h * 0.10f), w * 0.85f),
                     Triple(G.aqua.copy(alpha = 0.10f), Offset(w * 1.00f, h * 0.38f), w * 0.80f),
                     Triple(G.purple.copy(alpha = 0.10f), Offset(w * 0.15f, h * 0.78f), w * 0.85f),
-                    Triple(G.yellow.copy(alpha = 0.08f), Offset(w * 0.95f, h * 0.98f), w * 0.75f)
+                    Triple(G.blue.copy(alpha = 0.10f), Offset(w * 0.95f, h * 0.98f), w * 0.75f)
                 )
                 for ((color, center, radius) in orbs) {
                     drawCircle(
