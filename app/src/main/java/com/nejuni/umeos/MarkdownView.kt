@@ -2,6 +2,7 @@ package com.nejuni.umeos
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,11 +39,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
@@ -61,11 +64,30 @@ val LocalBodyColor = compositionLocalOf { androidx.compose.ui.graphics.Color.Uns
 /** Called with the part after '#' of an in-document link. Returns true if it was handled. */
 val LocalAnchorHandler = compositionLocalOf<(String) -> Boolean> { { false } }
 
+/**
+ * Rendered note. [onDoubleTap] receives the index of the block under the finger and how far
+ * down that block the tap landed (0..1); the index is -1 when the note has no blocks.
+ */
 @Composable
-fun MarkdownPreview(blocks: List<Block>, listState: LazyListState, modifier: Modifier = Modifier) {
+fun MarkdownPreview(
+    blocks: List<Block>,
+    listState: LazyListState,
+    modifier: Modifier = Modifier,
+    onDoubleTap: ((blockIndex: Int, fraction: Float) -> Unit)? = null
+) {
+    val latestDoubleTap by rememberUpdatedState(onDoubleTap)
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().pointerInput(listState) {
+            detectTapGestures(onDoubleTap = { pos ->
+                val callback = latestDoubleTap ?: return@detectTapGestures
+                val info = listState.layoutInfo
+                val y = pos.y + info.viewportStartOffset
+                val hit = info.visibleItemsInfo.lastOrNull { it.offset <= y } ?: info.visibleItemsInfo.firstOrNull()
+                if (hit == null) callback(-1, 1f)
+                else callback(hit.index, ((y - hit.offset).toFloat() / hit.size.coerceAtLeast(1)).coerceIn(0f, 1f))
+            })
+        },
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {

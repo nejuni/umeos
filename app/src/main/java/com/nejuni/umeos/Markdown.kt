@@ -40,9 +40,14 @@ object Markdown {
 
     // ---------------------------------------------------------------- blocks
 
-    fun parse(src: String): List<Block> {
+    fun parse(src: String): List<Block> = parseWithRanges(src).first
+
+    /** Top-level blocks plus, for each one, the range of source lines (0-based) it was parsed from. */
+    fun parseWithRanges(src: String): Pair<List<Block>, List<IntRange>> {
         val lines = src.replace("\r\n", "\n").replace('\r', '\n').split('\n')
-        return parseLines(lines, 0)
+        val ranges = ArrayList<IntRange>()
+        val blocks = parseLines(lines, 0, ranges)
+        return blocks to ranges
     }
 
     private fun isFence(l: String): Boolean {
@@ -84,11 +89,13 @@ object Markdown {
         return n
     }
 
-    private fun parseLines(lines: List<String>, base: Int): List<Block> {
+    private fun parseLines(lines: List<String>, base: Int, ranges: MutableList<IntRange>? = null): List<Block> {
         val out = ArrayList<Block>()
         var i = 0
         while (i < lines.size) {
             val line = lines[i]
+            val startLine = i
+            try {
             if (line.isBlank()) {
                 i++
                 continue
@@ -202,6 +209,10 @@ object Markdown {
                 i++
             }
             out.add(Block.Paragraph(sb.toString().trim()))
+            } finally {
+                // record which source lines each new block came from (used to place the caret on double tap)
+                if (ranges != null) while (ranges.size < out.size) ranges.add(startLine until maxOf(i, startLine + 1))
+            }
         }
         return out
     }

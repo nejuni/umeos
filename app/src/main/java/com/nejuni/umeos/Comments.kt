@@ -1,6 +1,7 @@
 package com.nejuni.umeos
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -21,6 +23,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -61,6 +64,7 @@ private fun formatCommentTime(iso: String): String =
 @Composable
 internal fun CommentsPanel(ui: CommentsUi, modifier: Modifier = Modifier) {
     var text by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<Memo?>(null) }
     Column(modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(G.fg.copy(alpha = 0.14f)))
         Row(
@@ -85,7 +89,7 @@ internal fun CommentsPanel(ui: CommentsUi, modifier: Modifier = Modifier) {
                 ui.busy && ui.items.isEmpty() -> Text("Loading comments…", color = G.gray, fontSize = 13.sp, modifier = Modifier.padding(6.dp))
                 ui.items.isEmpty() -> Text("No comments yet.", color = G.gray, fontSize = 13.sp, modifier = Modifier.padding(6.dp))
                 else -> LazyColumn(Modifier.fillMaxSize()) {
-                    items(ui.items, key = { it.name }) { comment -> CommentRow(comment, ui.onDelete) }
+                    items(ui.items, key = { it.name }) { comment -> CommentRow(comment) { deleteTarget = it } }
                 }
             }
         }
@@ -113,30 +117,55 @@ internal fun CommentsPanel(ui: CommentsUi, modifier: Modifier = Modifier) {
             }
         }
     }
+    deleteTarget?.let { comment ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = G.bg1.copy(alpha = 0.94f),
+            shape = Glass.card,
+            title = { Text("Delete comment?") },
+            text = { Text("Delete this comment? This action cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = { deleteTarget = null; ui.onDelete(comment) }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } }
+        )
+    }
 }
 
-/** One comment. Swipe it to the left to delete it. */
+/** One comment. Swipe it left, like a note in the list, to be asked whether to delete it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CommentRow(comment: Memo, onDelete: (Memo) -> Unit) {
+private fun CommentRow(comment: Memo, onRequestDelete: (Memo) -> Unit) {
     val state = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
-        if (value == SwipeToDismissBoxValue.EndToStart) {
-            onDelete(comment)
-            true
-        } else false
+        if (value == SwipeToDismissBoxValue.EndToStart) onRequestDelete(comment)
+        false
     })
+    val swiping = state.dismissDirection != SwipeToDismissBoxValue.Settled
     SwipeToDismissBox(
         state = state,
         enableDismissFromStartToEnd = false,
         modifier = Modifier.padding(vertical = 4.dp),
         backgroundContent = {
-            Box(
-                Modifier.fillMaxSize().clip(Glass.small).background(G.red.copy(alpha = 0.35f)).padding(end = 18.dp),
-                contentAlignment = Alignment.CenterEnd
-            ) { Icon(Icons.Filled.Delete, "Delete comment", tint = G.fg) }
+            if (swiping) {
+                Row(
+                    Modifier.fillMaxSize().clip(Glass.small).background(G.red.copy(alpha = 0.16f)).padding(end = 22.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                    Text(" Delete", color = MaterialTheme.colorScheme.error)
+                }
+            }
         }
     ) {
-        Column(Modifier.fillMaxWidth().glass(Glass.small, strength = 0.8f).padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Column(
+            Modifier.fillMaxWidth()
+                .then(if (swiping) Modifier.clip(Glass.small).background(G.bg0H) else Modifier)
+                .glass(Glass.small, strength = 0.8f)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
             Text(comment.content, color = G.fg, fontSize = 14.sp)
             val time = formatCommentTime(comment.createTime)
             if (time.isNotBlank()) Text(time, color = G.gray, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))

@@ -27,6 +27,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Toc
+import androidx.compose.material.icons.filled.VerticalAlignBottom
+import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
@@ -1375,67 +1377,50 @@ private fun formatAttachmentSize(bytes: Long): String = when {
     else -> "%.1f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
 }
 
-/** Editor top bar: plain back + title, with a glass capsule (headings / edit-preview) and a glass Save pill. All colours come from the active theme. */
+/** Editor top bar: back, then one glass capsule (top, bottom, headings, edit/preview, comments) and a glass Save pill. All colours come from the active theme. */
 @Composable private fun EditorTopBar(
-    title: String,
+    busy: Boolean,
     editing: Boolean,
     canSave: Boolean,
     onBack: () -> Unit,
+    onTop: () -> Unit,
+    onBottom: () -> Unit,
     onHeadings: () -> Unit,
     onToggle: () -> Unit,
     commentsOpen: Boolean,
     onComments: () -> Unit,
     onSave: () -> Unit
 ) {
+    @Composable fun PillIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, active: Boolean = false, onClick: () -> Unit) {
+        Box(
+            Modifier.size(36.dp).clip(CircleShape)
+                .then(if (active) Modifier.background(G.fg.copy(alpha = 0.10f)).border(1.dp, G.fg.copy(alpha = 0.22f), CircleShape) else Modifier)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) { Icon(icon, description, tint = G.fg, modifier = Modifier.size(21.dp)) }
+    }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).height(52.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back", tint = G.fg) }
-        Text(
-            title,
-            modifier = Modifier.weight(1f).padding(start = 2.dp, end = 6.dp),
-            color = G.fg,
-            fontSize = 17.sp,
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-        )
+        Box(Modifier.weight(1f).padding(start = 2.dp, end = 6.dp)) {
+            if (busy) Text("Saving…", color = G.gray, fontSize = 12.sp, maxLines = 1)
+        }
         Row(
             Modifier.height(44.dp).glass(Glass.pill, tint = G.bg2, strength = 1f).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onHeadings),
-                contentAlignment = Alignment.Center
-            ) { Icon(Icons.Filled.Toc, "Go to heading", tint = G.fg, modifier = Modifier.size(22.dp)) }
-            Box(
-                Modifier.size(38.dp).clip(CircleShape)
-                    .background(G.fg.copy(alpha = 0.16f))
-                    .border(1.dp, G.fg.copy(alpha = 0.32f), CircleShape)
-                    .clickable(onClick = onToggle),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    if (editing) Icons.Filled.Visibility else Icons.Filled.Edit,
-                    if (editing) "Preview" else "Edit",
-                    tint = G.fg,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Box(
-                Modifier.size(38.dp).clip(CircleShape)
-                    .then(
-                        if (commentsOpen) Modifier.background(G.fg.copy(alpha = 0.16f)).border(1.dp, G.fg.copy(alpha = 0.32f), CircleShape)
-                        else Modifier
-                    )
-                    .clickable(onClick = onComments),
-                contentAlignment = Alignment.Center
-            ) { Icon(Icons.Filled.ChatBubbleOutline, "Comments", tint = G.fg, modifier = Modifier.size(22.dp)) }
+            PillIcon(Icons.Filled.VerticalAlignTop, "Go to top of note", onClick = onTop)
+            PillIcon(Icons.Filled.VerticalAlignBottom, "Go to end of note", onClick = onBottom)
+            PillIcon(Icons.Filled.Toc, "Go to heading", onClick = onHeadings)
+            PillIcon(if (editing) Icons.Filled.Visibility else Icons.Filled.Edit, if (editing) "Preview" else "Edit", onClick = onToggle)
+            PillIcon(Icons.Filled.ChatBubbleOutline, "Comments", active = commentsOpen, onClick = onComments)
         }
         Spacer(Modifier.width(8.dp))
         Box(
             Modifier.height(44.dp).glass(Glass.pill, tint = G.bg2, strength = 1f)
-                .clickable(enabled = canSave, onClick = onSave).padding(horizontal = 20.dp),
+                .clickable(enabled = canSave, onClick = onSave).padding(horizontal = 18.dp),
             contentAlignment = Alignment.Center
         ) {
             Text("Save", color = if (canSave) G.fg else G.fg.copy(alpha = 0.4f), fontWeight = FontWeight.Medium, fontSize = 15.sp)
@@ -1465,7 +1450,23 @@ private fun formatAttachmentSize(bytes: Long): String = when {
     val coroutineScope = rememberCoroutineScope()
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var showHeadings by remember { mutableStateOf(false) }
-    val blocks = remember(draft.text, G.palette) { Markdown.parse(draft.text) }
+    val parsed = remember(draft.text, G.palette) { Markdown.parseWithRanges(draft.text) }
+    val blocks = parsed.first
+    val blockLines = parsed.second
+    /** Double tap in view mode: switch to the editor with the caret at the end of the tapped source line. */
+    val openEditorAt: (Int, Float) -> Unit = { blockIndex, fraction ->
+        val text = draft.text
+        val range = blockLines.getOrNull(blockIndex)
+        val offset = if (range == null) text.length else {
+            val count = (range.last - range.first + 1).coerceAtLeast(1)
+            val line = range.first + (fraction * count).toInt().coerceIn(0, count - 1)
+            val lines = text.split('\n')
+            (lines.take(line).sumOf { it.length + 1 } + lines.getOrElse(line) { "" }.length).coerceIn(0, text.length)
+        }
+        if (comments.open) comments.onToggle()
+        onToggle()
+        onDraft(draft, draft.copy(selection = TextRange(offset)))
+    }
     LaunchedEffect(editing) {
         if (editing) {
             delay(100)
@@ -1483,10 +1484,22 @@ private fun formatAttachmentSize(bytes: Long): String = when {
             }
     ) {
         EditorTopBar(
-            title = "${if (draft.text.isBlank()) "New memo" else "Edit memo"}${if (busy) " · Saving…" else ""}",
+            busy = busy,
             editing = editing,
             canSave = !busy && draft.text.isNotBlank(),
             onBack = { keyboard?.hide(); onBack() },
+            onTop = {
+                if (editing) {
+                    onDraft(draft, draft.copy(selection = TextRange(0)))
+                    coroutineScope.launch { scroll.animateScrollTo(0) }
+                } else coroutineScope.launch { listState.animateScrollToItem(0) }
+            },
+            onBottom = {
+                if (editing) {
+                    onDraft(draft, draft.copy(selection = TextRange(draft.text.length)))
+                    coroutineScope.launch { scroll.animateScrollTo(scroll.maxValue) }
+                } else coroutineScope.launch { listState.animateScrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) }
+            },
             onHeadings = { showHeadings = true },
             onToggle = {
                 if (!editing && comments.open) comments.onToggle()
@@ -1506,11 +1519,11 @@ private fun formatAttachmentSize(bytes: Long): String = when {
                 EditorView(draft, { onDraft(draft, it) }, scroll, focus, layout, { layout = it })
             } else if (comments.open) {
                 Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(1f).fillMaxWidth()) { MarkdownPreview(blocks, listState) }
+                    Box(Modifier.weight(1f).fillMaxWidth()) { MarkdownPreview(blocks, listState, onDoubleTap = openEditorAt) }
                     CommentsPanel(comments, Modifier.weight(1.2f))
                 }
             } else {
-                MarkdownPreview(blocks, listState)
+                MarkdownPreview(blocks, listState, onDoubleTap = openEditorAt)
             }
         }
         if (editing) FormatBar { transform -> onDraft(draft, transform(draft)) }
