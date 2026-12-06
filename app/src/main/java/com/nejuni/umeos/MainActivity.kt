@@ -1299,6 +1299,64 @@ private fun formatAttachmentSize(bytes: Long): String = when {
     else -> "%.1f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
 }
 
+/** Editor top bar: plain back + title, with a glass capsule (headings / edit-preview) and a glass Save pill. All colours come from the active theme. */
+@Composable private fun EditorTopBar(
+    title: String,
+    editing: Boolean,
+    canSave: Boolean,
+    onBack: () -> Unit,
+    onHeadings: () -> Unit,
+    onToggle: () -> Unit,
+    onSave: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).height(52.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back", tint = G.fg) }
+        Text(
+            title,
+            modifier = Modifier.weight(1f).padding(start = 2.dp, end = 6.dp),
+            color = G.fg,
+            fontSize = 17.sp,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
+        Row(
+            Modifier.height(44.dp).glass(Glass.pill, tint = G.bg2, strength = 1f).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onHeadings),
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Filled.Toc, "Go to heading", tint = G.fg, modifier = Modifier.size(22.dp)) }
+            Box(
+                Modifier.size(38.dp).clip(CircleShape)
+                    .background(G.yellow.copy(alpha = 0.18f))
+                    .border(1.dp, G.yellow.copy(alpha = 0.45f), CircleShape)
+                    .clickable(onClick = onToggle),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (editing) Icons.Filled.Visibility else Icons.Filled.Edit,
+                    if (editing) "Preview" else "Edit",
+                    tint = G.yellow,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            Modifier.height(44.dp).glass(Glass.pill, tint = G.bg2, strength = 1f)
+                .clickable(enabled = canSave, onClick = onSave).padding(horizontal = 20.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("Save", color = if (canSave) G.aqua else G.gray, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+        }
+        Spacer(Modifier.width(4.dp))
+    }
+}
+
 @Composable private fun MemoEditorScreen(
     draft: TextFieldValue,
     onDraft: (TextFieldValue, TextFieldValue) -> Unit,
@@ -1336,15 +1394,15 @@ private fun formatAttachmentSize(bytes: Long): String = when {
                 } else false
             }
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp).height(52.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            IconButton(onClick = { keyboard?.hide(); onBack() }) { Icon(Icons.Filled.ArrowBack, "Back", tint = G.fg) }
-            Text("${if (draft.text.isBlank()) "New memo" else "Edit memo"}${if (busy) " · Saving…" else ""}", modifier = Modifier.weight(1f).padding(top = 14.dp), color = G.fg)
-            IconButton(onClick = { showHeadings = true }) { Icon(Icons.Filled.Toc, "Go to heading", tint = G.fg) }
-            IconButton(onClick = { onToggle(); if (editing) { focusManager.clearFocus(); keyboard?.hide() } }) {
-                Icon(if (editing) Icons.Filled.Visibility else Icons.Filled.Edit, if (editing) "Preview" else "Edit", tint = G.yellow)
-            }
-            TextButton(enabled = !busy && draft.text.isNotBlank(), onClick = onSave) { Text("Save", color = if (!busy && draft.text.isNotBlank()) G.aqua else G.gray) }
-        }
+        EditorTopBar(
+            title = "${if (draft.text.isBlank()) "New memo" else "Edit memo"}${if (busy) " · Saving…" else ""}",
+            editing = editing,
+            canSave = !busy && draft.text.isNotBlank(),
+            onBack = { keyboard?.hide(); onBack() },
+            onHeadings = { showHeadings = true },
+            onToggle = { onToggle(); if (editing) { focusManager.clearFocus(); keyboard?.hide() } },
+            onSave = onSave
+        )
         AttachmentStrip(attachments, onAttachmentClick)
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).glass(strength = 0.8f)) {
             if (editing) {
