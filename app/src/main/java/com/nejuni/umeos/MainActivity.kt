@@ -415,11 +415,13 @@ private fun MemosApp(
 
     // Extended API states
     var generalSetting by remember { mutableStateOf(GeneralUserSetting()) }
+    var editorSetting by remember { mutableStateOf(EditorUserSetting()) }
     var tagsSetting by remember { mutableStateOf(TagsSetting()) }
     var spaces by remember { mutableStateOf<List<Space>>(emptyList()) }
     var memoViews by remember { mutableStateOf<List<MemoView>>(emptyList()) }
     var aiSetting by remember { mutableStateOf<InstanceAISetting?>(null) }
     var instanceGeneral by remember { mutableStateOf<InstanceGeneralSetting?>(null) }
+    var unreadNotificationCount by remember { mutableIntStateOf(0) }
 
     var activeSpaceFilter by remember { mutableStateOf<String?>(null) } // null = All, "__personal__" = Personal, "spaces/x" = Space
     var archiveState by remember { mutableStateOf("NORMAL") } // "NORMAL" | "ARCHIVED"
@@ -530,13 +532,20 @@ private fun MemosApp(
         tagCounts = runCatching { clientApi.getUserStats(verifiedUser.username, statsFilter).tagCounts }.getOrDefault(tagCounts)
         featureIndex.save(remote, tagCounts)
 
-        // Hydrate user settings, spaces, saved views, instance & AI settings in parallel-friendly calls
+        // Hydrate user settings, spaces, saved views, notifications, instance & AI settings
         runCatching { clientApi.getUserSetting(verifiedUser.username, "GENERAL").generalSetting }
             .getOrNull()?.let { generalSetting = it }
+        runCatching { clientApi.getUserSetting(verifiedUser.username, "EDITOR").editorSetting }
+            .getOrNull()?.let { editorSetting = it }
         runCatching { clientApi.getUserSetting(verifiedUser.username, "TAGS").tagsSetting }
             .getOrNull()?.let { tagsSetting = it }
         runCatching { clientApi.listSpaces() }.getOrNull()?.let { spaces = it }
         runCatching { clientApi.listMemoViews(verifiedUser.username) }.getOrNull()?.let { memoViews = it }
+        runCatching {
+            val notifs = clientApi.listNotifications(verifiedUser.username).count { it.status == "UNREAD" }
+            val invites = runCatching { clientApi.listUserSpaceInvitations(verifiedUser.username).size }.getOrDefault(0)
+            notifs + invites
+        }.getOrNull()?.let { unreadNotificationCount = it }
         runCatching { clientApi.instanceSetting("AI").aiSetting }.getOrNull()?.let { aiSetting = it }
         runCatching { clientApi.instanceSetting("GENERAL").generalSetting }.getOrNull()?.let { instanceGeneral = it }
     }
@@ -714,7 +723,10 @@ private fun MemosApp(
                             runCatching { loadRemoteState(api, u) }
                         }
                         "space.changed" -> {
-                            runCatching { spaces = api.listSpaces() }
+                            runCatching {
+                                spaces = api.listSpaces()
+                                loadRemoteState(api, u)
+                            }
                         }
                     }
                 }
@@ -1271,9 +1283,12 @@ private fun MemosApp(
                     memos = if (offlineMode || localMode) memos + pinned.filter { p -> p.key.startsWith("memos/") && memos.none { memoKey(it) == p.key } }.map { it.toMemo() } else memos,
                     pinnedKeys = pinned.map { it.key }.toSet() + memos.filter { it.pinned }.map { memoKey(it) }.toSet(),
                     generalSetting = generalSetting,
+                    editorSetting = editorSetting,
                     tagsSetting = tagsSetting,
                     spaces = spaces,
                     memoViews = memoViews,
+                    unreadNotificationCount = unreadNotificationCount,
+                    weekStartDayOffset = instanceGeneral?.weekStartDayOffset ?: 0,
                     activeSpaceFilter = activeSpaceFilter,
                     onSpaceFilterChange = { activeSpaceFilter = it },
                     archiveState = archiveState,
@@ -1301,6 +1316,7 @@ private fun MemosApp(
                     onToggleAutoInsertMd = { enabled -> autoInsertMd = enabled; settings.setAutoInsertAttachmentMarkdown(enabled) },
                     onUserUpdated = { user = it },
                     onGeneralSettingUpdated = { generalSetting = it },
+                    onEditorSettingUpdated = { editorSetting = it },
                     onTagsSettingUpdated = { tagsSetting = it },
                     onSpacesUpdated = { spaces = it },
                     onViewsUpdated = { memoViews = it },
@@ -1474,9 +1490,12 @@ private fun MemoListScreen(
     memos: List<Memo>,
     pinnedKeys: Set<String>,
     generalSetting: GeneralUserSetting,
+    editorSetting: EditorUserSetting,
     tagsSetting: TagsSetting,
     spaces: List<Space>,
     memoViews: List<MemoView>,
+    unreadNotificationCount: Int,
+    weekStartDayOffset: Int,
     activeSpaceFilter: String?,
     onSpaceFilterChange: (String?) -> Unit,
     archiveState: String,
@@ -1496,6 +1515,7 @@ private fun MemoListScreen(
     onToggleAutoInsertMd: (Boolean) -> Unit,
     onUserUpdated: (User) -> Unit,
     onGeneralSettingUpdated: (GeneralUserSetting) -> Unit,
+    onEditorSettingUpdated: (EditorUserSetting) -> Unit,
     onTagsSettingUpdated: (TagsSetting) -> Unit,
     onSpacesUpdated: (List<Space>) -> Unit,
     onViewsUpdated: (List<MemoView>) -> Unit,
@@ -1604,7 +1624,10 @@ private fun MemoListScreen(
                         onDateClick = { date -> selectedDate = date; onSearchQuery(""); searchScope.launch { drawerState.close() } },
                         onTagClick = { tag -> selectedDate = null; onSearchQuery("#$tag"); searchOpen = true; searchScope.launch { drawerState.close() } },
                         generalSetting = generalSetting,
+                        editorSetting = editorSetting,
                         tagsSetting = tagsSetting,
+                        unreadNotificationCount = unreadNotificationCount,
+                        weekStartDayOffset = weekStartDayOffset,
                         sseEnabled = sseEnabled,
                         sseConnected = sseConnected,
                         pollingFallback = pollingFallback,
@@ -1612,6 +1635,7 @@ private fun MemoListScreen(
                         onTheme = onTheme,
                         onUserUpdated = onUserUpdated,
                         onGeneralSettingUpdated = onGeneralSettingUpdated,
+                        onEditorSettingUpdated = onEditorSettingUpdated,
                         onTagsSettingUpdated = onTagsSettingUpdated,
                         onSpacesUpdated = onSpacesUpdated,
                         onViewsUpdated = onViewsUpdated,
@@ -1891,7 +1915,10 @@ private fun CalendarTagSidebar(
     onDateClick: (LocalDate) -> Unit,
     onTagClick: (String) -> Unit,
     generalSetting: GeneralUserSetting,
+    editorSetting: EditorUserSetting,
     tagsSetting: TagsSetting,
+    unreadNotificationCount: Int,
+    weekStartDayOffset: Int,
     sseEnabled: Boolean,
     sseConnected: Boolean,
     pollingFallback: Boolean,
@@ -1899,6 +1926,7 @@ private fun CalendarTagSidebar(
     onTheme: (Palette) -> Unit,
     onUserUpdated: (User) -> Unit,
     onGeneralSettingUpdated: (GeneralUserSetting) -> Unit,
+    onEditorSettingUpdated: (EditorUserSetting) -> Unit,
     onTagsSettingUpdated: (TagsSetting) -> Unit,
     onSpacesUpdated: (List<Space>) -> Unit,
     onViewsUpdated: (List<MemoView>) -> Unit,
@@ -1940,10 +1968,12 @@ private fun CalendarTagSidebar(
                 localMode = localMode,
                 offlineMode = offlineMode,
                 generalSetting = generalSetting,
+                editorSetting = editorSetting,
                 tagsSetting = tagsSetting,
                 tagCounts = tags,
                 spaces = spaces,
                 memoViews = memoViews,
+                unreadNotificationCount = unreadNotificationCount,
                 sseEnabled = sseEnabled,
                 sseConnected = sseConnected,
                 pollingFallback = pollingFallback,
@@ -1952,6 +1982,7 @@ private fun CalendarTagSidebar(
                 onTheme = onTheme,
                 onUserUpdated = onUserUpdated,
                 onGeneralSettingUpdated = onGeneralSettingUpdated,
+                onEditorSettingUpdated = onEditorSettingUpdated,
                 onTagsSettingUpdated = onTagsSettingUpdated,
                 onSpacesUpdated = onSpacesUpdated,
                 onViewsUpdated = onViewsUpdated,
@@ -2038,13 +2069,18 @@ private fun CalendarTagSidebar(
                         modifier = Modifier.clickable { onMonthChange(month.plusMonths(1)) }.padding(horizontal = 10.dp))
                 }
             }
+            val startCol = ((weekStartDayOffset % 7) + 7) % 7
+            val dayHeaders = remember(startCol) {
+                val baseDays = listOf("S", "M", "T", "W", "T", "F", "S")
+                List(7) { idx -> baseDays[(startCol + idx) % 7] }
+            }
             Row(Modifier.fillMaxWidth()) {
-                listOf("S", "M", "T", "W", "T", "F", "S").forEach { day ->
+                dayHeaders.forEach { day ->
                     Text(day, modifier = Modifier.weight(1f), color = G.gray, style = MaterialTheme.typography.labelSmall,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }
-            val firstOffset = month.atDay(1).dayOfWeek.value % 7
+            val firstOffset = (((month.atDay(1).dayOfWeek.value % 7) - startCol) + 7) % 7
             val weeks = (firstOffset + month.lengthOfMonth() + 6) / 7
             repeat(weeks) { week ->
                 Row(Modifier.fillMaxWidth()) {
@@ -2108,7 +2144,11 @@ private fun CalendarTagSidebar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Filled.Settings, contentDescription = null, tint = G.yellow, modifier = Modifier.size(16.dp))
-                Text("  Settings", color = G.fg, fontSize = 13.sp)
+                Text(
+                    if (unreadNotificationCount > 0) "  Settings · $unreadNotificationCount" else "  Settings",
+                    color = G.fg,
+                    fontSize = 13.sp
+                )
             }
         }
     }

@@ -381,7 +381,7 @@ data class SpaceMember(
 
 @Serializable
 data class SpaceMemberList(
-    val members: List<SpaceMember> = emptyList(),
+    val spaceMembers: List<SpaceMember> = emptyList(),
     val nextPageToken: String = ""
 )
 
@@ -395,7 +395,7 @@ data class SpaceInvitation(
 
 @Serializable
 data class SpaceInvitationList(
-    val invitations: List<SpaceInvitation> = emptyList(),
+    val spaceInvitations: List<SpaceInvitation> = emptyList(),
     val nextPageToken: String = ""
 )
 
@@ -429,10 +429,16 @@ data class TagsSetting(
 )
 
 @Serializable
+data class EditorUserSetting(
+    val sourceMode: Boolean = false
+)
+
+@Serializable
 data class UserSetting(
     val name: String = "",
     val generalSetting: GeneralUserSetting? = null,
-    val tagsSetting: TagsSetting? = null
+    val tagsSetting: TagsSetting? = null,
+    val editorSetting: EditorUserSetting? = null
 )
 
 @Serializable
@@ -647,12 +653,49 @@ data class InstanceAISetting(
 )
 
 @Serializable
+data class EmailNotificationSetting(
+    val enabled: Boolean = false,
+    val smtpHost: String = "",
+    val smtpPort: Int = 587,
+    val smtpUsername: String = "",
+    val smtpPassword: String = "",
+    val fromEmail: String = "",
+    val fromName: String = "",
+    val replyTo: String = "",
+    val useTls: Boolean = true,
+    val useSsl: Boolean = false,
+    val smtpPasswordSet: Boolean = false
+)
+
+@Serializable
+data class InstanceNotificationSetting(
+    val email: EmailNotificationSetting? = null
+)
+
+@Serializable
+data class UsageLimitEntry(
+    val users: List<String> = emptyList(),
+    val allUsers: Boolean = false,
+    @Serializable(with = FlexibleLongSerializer::class) val memoCount: Long = 0L,
+    @Serializable(with = FlexibleLongSerializer::class) val memoContentBytes: Long = 0L,
+    @Serializable(with = FlexibleLongSerializer::class) val storageBytes: Long = 0L,
+    @Serializable(with = FlexibleLongSerializer::class) val uploadBytes: Long = 0L
+)
+
+@Serializable
+data class InstanceUsageLimitsSetting(
+    val entries: List<UsageLimitEntry> = emptyList()
+)
+
+@Serializable
 data class InstanceSetting(
     val name: String = "",
     val generalSetting: InstanceGeneralSetting? = null,
     val tagsSetting: TagsSetting? = null,
     val aiSetting: InstanceAISetting? = null,
-    val accessSetting: InstanceAccessSetting? = null
+    val accessSetting: InstanceAccessSetting? = null,
+    val notificationSetting: InstanceNotificationSetting? = null,
+    val usageLimitsSetting: InstanceUsageLimitsSetting? = null
 )
 
 @Serializable

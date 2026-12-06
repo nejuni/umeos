@@ -17,8 +17,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -178,6 +180,7 @@ internal fun AttachmentsBrowserDialog(
     var filterIdx by remember { mutableStateOf(0) }
     val filters = listOf(
         "All" to null,
+        "Unused" to "memo_id == null",
         "Images" to "mime_type.startsWith(\"image/\")",
         "Video" to "mime_type.startsWith(\"video/\")",
         "Audio" to "mime_type.startsWith(\"audio/\")",
@@ -188,6 +191,9 @@ internal fun AttachmentsBrowserDialog(
     var busy by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
     var viewerIdx by remember { mutableStateOf<Int?>(null) }
+    var renamingAtt by remember { mutableStateOf<Attachment?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var replacingAtt by remember { mutableStateOf<Attachment?>(null) }
 
     fun load() {
         scope.launch {
@@ -199,6 +205,23 @@ internal fun AttachmentsBrowserDialog(
         }
     }
     LaunchedEffect(filterIdx) { load() }
+
+    val replacePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = replacingAtt
+        replacingAtt = null
+        if (uri != null && target != null) {
+            scope.launch {
+                busy = true; error = ""
+                runCatching {
+                    val item = resolveUpload(context, uri)
+                    val updated = api.uploadAttachment(context, item, replaceAttachmentName = target.name) { _, _ -> }
+                    api.forgetCached(listOf(target), File(context.cacheDir, "attachments"))
+                    list = list.map { if (it.name == target.name) updated else it }
+                }.onFailure { error = friendlyMessage(it) }
+                busy = false
+            }
+        }
+    }
 
     GlassDialog(onDismissRequest = onDismiss) {
         Text("All attachments (${list.size})", color = G.fg, style = MaterialTheme.typography.titleLarge)
@@ -246,6 +269,14 @@ internal fun AttachmentsBrowserDialog(
                             Text("Memo", color = G.aqua, fontSize = 11.sp)
                         }
                     }
+                    IconButton(onClick = { renamingAtt = att; renameText = att.filename }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Filled.Edit, "Rename", tint = G.fg4, modifier = Modifier.size(16.dp))
+                    }
+                    if (att.motionMedia == null) {
+                        IconButton(onClick = { replacingAtt = att; replacePicker.launch(arrayOf("*/*")) }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Filled.SwapHoriz, "Replace file", tint = G.yellow, modifier = Modifier.size(16.dp))
+                        }
+                    }
                     IconButton(onClick = {
                         scope.launch {
                             busy = true
@@ -256,14 +287,40 @@ internal fun AttachmentsBrowserDialog(
                             }.onFailure { error = friendlyMessage(it) }
                             busy = false
                         }
-                    }) {
-                        Icon(Icons.Filled.Delete, "Delete", tint = G.red)
+                    }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Filled.Delete, "Delete", tint = G.red, modifier = Modifier.size(16.dp))
                     }
                 }
             }
         }
         Spacer(Modifier.height(10.dp))
         GlassPillButton("Close", onDismiss, color = G.yellow, modifier = Modifier.align(Alignment.End))
+    }
+
+    renamingAtt?.let { target ->
+        GlassDialog(onDismissRequest = { renamingAtt = null }) {
+            Text("Rename attachment", color = G.fg, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(renameText, { renameText = it }, label = { Text("Filename") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                GlassPillButton("Cancel", { renamingAtt = null }, color = G.fg, tint = G.bg3)
+                GlassPillButton("Save", {
+                    val nextName = renameText.trim()
+                    if (nextName.isNotBlank()) {
+                        scope.launch {
+                            busy = true; error = ""
+                            runCatching {
+                                val updated = api.renameAttachment(target, nextName)
+                                list = list.map { if (it.name == target.name) updated else it }
+                                renamingAtt = null
+                            }.onFailure { error = friendlyMessage(it) }
+                            busy = false
+                        }
+                    }
+                }, color = G.yellow, enabled = renameText.isNotBlank())
+            }
+        }
     }
 
     viewerIdx?.let { idx ->
@@ -629,18 +686,38 @@ internal fun InstanceAdminDialog(
     api: MemosApi,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var stats by remember { mutableStateOf<InstanceStats?>(null) }
     var configStatus by remember { mutableStateOf<ConfigurationStatus?>(null) }
     var users by remember { mutableStateOf<List<User>>(emptyList()) }
     var general by remember { mutableStateOf(InstanceGeneralSetting()) }
     var accessMode by remember { mutableStateOf("INSTANCE_ACCESS_MODE_PRIVATE") }
+    var notifSetting by remember { mutableStateOf(InstanceNotificationSetting()) }
+    var usageLimits by remember { mutableStateOf(InstanceUsageLimitsSetting()) }
+    var idps by remember { mutableStateOf<List<IdentityProvider>>(emptyList()) }
     var testEmail by remember { mutableStateOf("") }
     var newUsername by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
+    var exportUsername by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(true) }
     var statusMsg by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+
+    val exportUserLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val uname = exportUsername
+        exportUsername = null
+        if (uri != null && uname != null) {
+            scope.launch {
+                busy = true; error = ""; statusMsg = ""
+                runCatching {
+                    api.exportUserMemosZip(context, uname, uri)
+                    statusMsg = "Exported @$uname memos archive."
+                }.onFailure { error = friendlyMessage(it) }
+                busy = false
+            }
+        }
+    }
 
     fun load() {
         scope.launch {
@@ -649,8 +726,11 @@ internal fun InstanceAdminDialog(
                 stats = runCatching { api.instanceStats() }.getOrNull()
                 configStatus = runCatching { api.configurationStatus() }.getOrNull()
                 users = runCatching { api.listUsers() }.getOrDefault(emptyList())
+                idps = runCatching { api.identityProviders() }.getOrDefault(emptyList())
                 api.instanceSetting("GENERAL").generalSetting?.let { general = it }
                 api.instanceSetting("ACCESS").accessSetting?.accessMode?.let { accessMode = it }
+                api.instanceSetting("NOTIFICATION").notificationSetting?.let { notifSetting = it }
+                api.instanceSetting("USAGE_LIMITS").usageLimitsSetting?.let { usageLimits = it }
             }.onFailure { error = friendlyMessage(it) }
             busy = false
         }
@@ -679,6 +759,7 @@ internal fun InstanceAdminDialog(
             var siteTitle by remember(general) { mutableStateOf(general.customProfile?.title.orEmpty()) }
             var disallowPwd by remember(general) { mutableStateOf(general.disallowPasswordAuth) }
             var disallowReg by remember(general) { mutableStateOf(general.disallowUserRegistration) }
+            var weekOffset by remember(general) { mutableIntStateOf(general.weekStartDayOffset) }
             OutlinedTextField(siteTitle, { siteTitle = it }, label = { Text("Instance title") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Disallow password auth", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
@@ -687,6 +768,19 @@ internal fun InstanceAdminDialog(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Disallow registration", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Switch(checked = disallowReg, onCheckedChange = { disallowReg = it }, colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow))
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Week starts:", color = G.fg, fontSize = 12.sp)
+                listOf(-1 to "Sat", 0 to "Sun", 1 to "Mon").forEach { (off, label) ->
+                    val active = weekOffset == off
+                    Box(
+                        Modifier.clip(Glass.pill)
+                            .background(if (active) G.yellow.copy(alpha = 0.2f) else G.fg.copy(alpha = 0.07f))
+                            .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
+                            .clickable { weekOffset = off }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) { Text(label, color = if (active) G.yellow else G.fg, fontSize = 11.sp) }
+                }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Access mode:", color = G.fg, fontSize = 12.sp)
@@ -708,7 +802,8 @@ internal fun InstanceAdminDialog(
                         val updatedGen = general.copy(
                             customProfile = (general.customProfile ?: CustomProfile()).copy(title = siteTitle.trim()),
                             disallowPasswordAuth = disallowPwd,
-                            disallowUserRegistration = disallowReg
+                            disallowUserRegistration = disallowReg,
+                            weekStartDayOffset = weekOffset
                         )
                         api.updateInstanceGeneralSetting(updatedGen)
                         api.updateInstanceAccessSetting(accessMode)
@@ -717,6 +812,79 @@ internal fun InstanceAdminDialog(
                     busy = false
                 }
             }, color = G.yellow, enabled = !busy)
+
+            // Default Usage Limits (allUsers)
+            val defaultLimit = usageLimits.entries.firstOrNull { it.allUsers } ?: UsageLimitEntry(allUsers = true)
+            var limitMemos by remember(usageLimits) { mutableStateOf(defaultLimit.memoCount.takeIf { it > 0 }?.toString().orEmpty()) }
+            var limitStorageMb by remember(usageLimits) { mutableStateOf((defaultLimit.storageBytes / (1024L * 1024L)).takeIf { it > 0 }?.toString().orEmpty()) }
+            var limitUploadMb by remember(usageLimits) { mutableStateOf((defaultLimit.uploadBytes / (1024L * 1024L)).takeIf { it > 0 }?.toString().orEmpty()) }
+            HorizontalDivider(color = G.fg.copy(alpha = 0.14f))
+            Text("Default usage limits (blank = unlimited)", color = G.yellow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(limitMemos, { limitMemos = it }, label = { Text("Memos") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
+                OutlinedTextField(limitStorageMb, { limitStorageMb = it }, label = { Text("Stor. MB") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
+                OutlinedTextField(limitUploadMb, { limitUploadMb = it }, label = { Text("File MB") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
+            }
+            GlassPillButton("Save default limits", {
+                scope.launch {
+                    busy = true; error = ""; statusMsg = ""
+                    runCatching {
+                        val nextDefault = defaultLimit.copy(
+                            allUsers = true,
+                            memoCount = limitMemos.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
+                            storageBytes = (limitStorageMb.toLongOrNull()?.coerceAtLeast(0L) ?: 0L) * 1024L * 1024L,
+                            uploadBytes = (limitUploadMb.toLongOrNull()?.coerceAtLeast(0L) ?: 0L) * 1024L * 1024L
+                        )
+                        val others = usageLimits.entries.filterNot { it.allUsers }
+                        api.updateInstanceUsageLimitsSetting(InstanceUsageLimitsSetting(others + nextDefault))
+                        statusMsg = "Usage limits saved."
+                    }.onFailure { error = friendlyMessage(it) }
+                    busy = false
+                }
+            }, color = G.aqua, enabled = !busy)
+
+            // SMTP Email Notifications
+            val em = notifSetting.email ?: EmailNotificationSetting()
+            var smtpEnabled by remember(notifSetting) { mutableStateOf(em.enabled) }
+            var smtpHost by remember(notifSetting) { mutableStateOf(em.smtpHost) }
+            var smtpPort by remember(notifSetting) { mutableStateOf(em.smtpPort.takeIf { it > 0 }?.toString() ?: "587") }
+            var smtpUser by remember(notifSetting) { mutableStateOf(em.smtpUsername) }
+            var smtpPass by remember(notifSetting) { mutableStateOf("") }
+            var fromEmail by remember(notifSetting) { mutableStateOf(em.fromEmail) }
+            HorizontalDivider(color = G.fg.copy(alpha = 0.14f))
+            Text("Email notifications (SMTP)", color = G.yellow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Enable SMTP email", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Switch(checked = smtpEnabled, onCheckedChange = { smtpEnabled = it }, colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(smtpHost, { smtpHost = it }, label = { Text("SMTP host") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
+                OutlinedTextField(smtpPort, { smtpPort = it }, label = { Text("Port") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.width(80.dp))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(smtpUser, { smtpUser = it }, label = { Text("SMTP user") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
+                OutlinedTextField(smtpPass, { smtpPass = it }, label = { Text(if (em.smtpPasswordSet) "New password" else "Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
+            }
+            OutlinedTextField(fromEmail, { fromEmail = it }, label = { Text("From email") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+            GlassPillButton("Save SMTP settings", {
+                scope.launch {
+                    busy = true; error = ""; statusMsg = ""
+                    runCatching {
+                        val nextEmail = em.copy(
+                            enabled = smtpEnabled,
+                            smtpHost = smtpHost.trim(),
+                            smtpPort = smtpPort.toIntOrNull() ?: 587,
+                            smtpUsername = smtpUser.trim(),
+                            smtpPassword = smtpPass,
+                            fromEmail = fromEmail.trim()
+                        )
+                        notifSetting = api.updateInstanceNotificationSetting(InstanceNotificationSetting(nextEmail)).notificationSetting ?: notifSetting
+                        smtpPass = ""
+                        statusMsg = "SMTP settings saved."
+                    }.onFailure { error = friendlyMessage(it) }
+                    busy = false
+                }
+            }, color = G.aqua, enabled = !busy)
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(testEmail, { testEmail = it }, label = { Text("Test email recipient") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
@@ -728,6 +896,26 @@ internal fun InstanceAdminDialog(
                         busy = false
                     }
                 }, color = G.aqua, enabled = !busy)
+            }
+
+            // SSO Identity Providers
+            HorizontalDivider(color = G.fg.copy(alpha = 0.14f))
+            Text("SSO identity providers (${idps.size})", color = G.yellow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            idps.forEach { p ->
+                Row(Modifier.fillMaxWidth().glass(Glass.small).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(p.title.ifBlank { p.name }, color = G.fg, fontSize = 12.sp)
+                        Text(p.config?.oauth2Config?.authUrl.orEmpty(), color = G.gray, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = {
+                        scope.launch {
+                            busy = true
+                            runCatching { api.deleteIdentityProvider(p.name); idps = api.identityProviders() }
+                                .onFailure { error = friendlyMessage(it) }
+                            busy = false
+                        }
+                    }) { Icon(Icons.Filled.Delete, "Delete provider", tint = G.red, modifier = Modifier.size(16.dp)) }
+                }
             }
 
             HorizontalDivider(color = G.fg.copy(alpha = 0.14f))
@@ -757,6 +945,21 @@ internal fun InstanceAdminDialog(
                         Text("${u.displayName.ifBlank { u.username }} (@${u.username})", color = G.fg, fontSize = 12.sp)
                         Text("${u.role} · ${u.state}", color = G.gray, fontSize = 11.sp)
                     }
+                    IconButton(onClick = {
+                        exportUsername = u.username
+                        exportUserLauncher.launch("memos-export-${u.username}.zip")
+                    }, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Filled.Download, "Export memos .zip", tint = G.aqua, modifier = Modifier.size(16.dp))
+                    }
+                    TextButton(onClick = {
+                        val nextRole = if (u.role == "ADMIN") "USER" else "ADMIN"
+                        scope.launch {
+                            busy = true
+                            runCatching { api.updateUser(u.username, role = nextRole); users = api.listUsers() }
+                                .onFailure { error = friendlyMessage(it) }
+                            busy = false
+                        }
+                    }) { Text(if (u.role == "ADMIN") "User" else "Admin", color = G.yellow, fontSize = 10.sp) }
                     TextButton(onClick = {
                         val nextState = if (u.state == "ARCHIVED") "NORMAL" else "ARCHIVED"
                         scope.launch {
@@ -765,7 +968,17 @@ internal fun InstanceAdminDialog(
                                 .onFailure { error = friendlyMessage(it) }
                             busy = false
                         }
-                    }) { Text(if (u.state == "ARCHIVED") "Restore" else "Archive", color = G.aqua, fontSize = 11.sp) }
+                    }) { Text(if (u.state == "ARCHIVED") "Restore" else "Archive", color = G.aqua, fontSize = 10.sp) }
+                    IconButton(onClick = {
+                        scope.launch {
+                            busy = true
+                            runCatching { api.deleteUser(u.username); users = api.listUsers() }
+                                .onFailure { error = friendlyMessage(it) }
+                            busy = false
+                        }
+                    }, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Filled.Delete, "Delete user", tint = G.red, modifier = Modifier.size(16.dp))
+                    }
                 }
             }
             GlassPillButton("Close", onDismiss, color = G.fg, tint = G.bg3, modifier = Modifier.align(Alignment.End))

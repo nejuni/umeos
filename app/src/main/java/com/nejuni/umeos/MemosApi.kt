@@ -333,7 +333,7 @@ internal class MemosApi(
             put("name", "instance/settings/GENERAL")
             put("generalSetting", apiJson.encodeToJsonElement(InstanceGeneralSetting.serializer(), setting))
         }.toString()
-        apiJson.decodeFromString(request("/api/instance/settings/GENERAL", "PATCH", body))
+        apiJson.decodeFromString(request("/api/instance/settings/GENERAL?update_mask=general_setting", "PATCH", body))
     }
 
     suspend fun updateInstanceAccessSetting(accessMode: String): InstanceSetting = withContext(Dispatchers.IO) {
@@ -341,7 +341,63 @@ internal class MemosApi(
             put("name", "instance/settings/ACCESS")
             putJsonObject("accessSetting") { put("accessMode", accessMode) }
         }.toString()
-        apiJson.decodeFromString(request("/api/instance/settings/ACCESS", "PATCH", body))
+        apiJson.decodeFromString(request("/api/instance/settings/ACCESS?update_mask=access_setting", "PATCH", body))
+    }
+
+    suspend fun updateInstanceNotificationSetting(setting: InstanceNotificationSetting): InstanceSetting = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("name", "instance/settings/NOTIFICATION")
+            put("notificationSetting", apiJson.encodeToJsonElement(InstanceNotificationSetting.serializer(), setting))
+        }.toString()
+        apiJson.decodeFromString(request("/api/instance/settings/NOTIFICATION?update_mask=notification_setting", "PATCH", body))
+    }
+
+    suspend fun updateInstanceUsageLimitsSetting(setting: InstanceUsageLimitsSetting): InstanceSetting = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("name", "instance/settings/USAGE_LIMITS")
+            put("usageLimitsSetting", apiJson.encodeToJsonElement(InstanceUsageLimitsSetting.serializer(), setting))
+        }.toString()
+        apiJson.decodeFromString(request("/api/instance/settings/USAGE_LIMITS?update_mask=usage_limits_setting", "PATCH", body))
+    }
+
+    suspend fun createIdentityProvider(
+        title: String,
+        clientId: String,
+        clientSecret: String,
+        authUrl: String,
+        tokenUrl: String,
+        userInfoUrl: String,
+        scopes: List<String>,
+        identifierField: String = "sub",
+        displayNameField: String = "name",
+        emailField: String = "email",
+        identifierFilter: String = ""
+    ): IdentityProvider = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("type", "OAUTH2")
+            put("title", title)
+            if (identifierFilter.isNotBlank()) put("identifierFilter", identifierFilter)
+            putJsonObject("config") {
+                putJsonObject("oauth2Config") {
+                    put("clientId", clientId)
+                    put("clientSecret", clientSecret)
+                    put("authUrl", authUrl)
+                    put("tokenUrl", tokenUrl)
+                    put("userInfoUrl", userInfoUrl)
+                    putJsonArray("scopes") { scopes.forEach { add(JsonPrimitive(it)) } }
+                    putJsonObject("fieldMapping") {
+                        put("identifier", identifierField.ifBlank { "sub" })
+                        if (displayNameField.isNotBlank()) put("displayName", displayNameField)
+                        if (emailField.isNotBlank()) put("email", emailField)
+                    }
+                }
+            }
+        }.toString()
+        apiJson.decodeFromString(request("/api/identity-providers", "POST", body))
+    }
+
+    suspend fun deleteIdentityProvider(idpName: String): Unit = withContext(Dispatchers.IO) {
+        request("/api/$idpName", "DELETE")
     }
 
     suspend fun testInstanceEmail(recipientEmail: String = ""): Unit = withContext(Dispatchers.IO) {
@@ -449,10 +505,10 @@ internal class MemosApi(
         val mask = mutableListOf<String>()
         val body = buildJsonObject {
             put("name", "users/$u")
-            displayName?.let { put("displayName", it); mask += "displayName" }
+            displayName?.let { put("displayName", it); mask += "display_name" }
             email?.let { put("email", it); mask += "email" }
             description?.let { put("description", it); mask += "description" }
-            avatarUrl?.let { put("avatarUrl", it); mask += "avatarUrl" }
+            avatarUrl?.let { put("avatarUrl", it); mask += "avatar_url" }
             password?.takeIf { it.isNotBlank() }?.let { put("password", it); mask += "password" }
             role?.let { put("role", it); mask += "role" }
             state?.let { put("state", it); mask += "state" }
@@ -491,9 +547,23 @@ internal class MemosApi(
             }
         }.toString()
         val url = (base.trimEnd('/') + "/api/users/$u/settings/GENERAL").toHttpUrl().newBuilder()
-            .addQueryParameter("update_mask", "locale,memoVisibility,theme,saveMediaMetadata")
+            .addQueryParameter("update_mask", "locale,memo_visibility,theme,save_media_metadata")
             .build().toString()
         apiJson.decodeFromString<UserSetting>(request(url, "PATCH", body)).generalSetting ?: general
+    }
+
+    suspend fun updateUserEditorSetting(username: String, sourceMode: Boolean): EditorUserSetting = withContext(Dispatchers.IO) {
+        val u = username.removePrefix("users/")
+        val body = buildJsonObject {
+            put("name", "users/$u/settings/EDITOR")
+            putJsonObject("editorSetting") {
+                put("sourceMode", sourceMode)
+            }
+        }.toString()
+        val url = (base.trimEnd('/') + "/api/users/$u/settings/EDITOR").toHttpUrl().newBuilder()
+            .addQueryParameter("update_mask", "source_mode")
+            .build().toString()
+        apiJson.decodeFromString<UserSetting>(request(url, "PATCH", body)).editorSetting ?: EditorUserSetting(sourceMode)
     }
 
     suspend fun updateUserTagsSetting(username: String, tagsSetting: TagsSetting): TagsSetting = withContext(Dispatchers.IO) {
@@ -634,14 +704,14 @@ internal class MemosApi(
     }
 
     suspend fun updateWebhook(webhookName: String, displayName: String, url: String, signingSecret: String = ""): UserWebhook = withContext(Dispatchers.IO) {
-        val mask = mutableListOf("displayName", "url")
+        val mask = mutableListOf("display_name", "url")
         val body = buildJsonObject {
             put("name", webhookName)
             put("displayName", displayName)
             put("url", url)
             if (signingSecret.isNotBlank()) {
                 put("signingSecret", signingSecret)
-                mask += "signingSecret"
+                mask += "signing_secret"
             }
         }.toString()
         val reqUrl = (base.trimEnd('/') + "/api/$webhookName").toHttpUrl().newBuilder()
@@ -722,11 +792,36 @@ internal class MemosApi(
         }
     }
 
+    suspend fun exportUserMemosZip(context: Context, username: String, outputUri: Uri): Unit = withContext(Dispatchers.IO) {
+        val u = username.removePrefix("users/")
+        val exportUrl = base.trimEnd('/') + "/file/users/${Uri.encode(u)}/export"
+        val headReq = Request.Builder().url(exportUrl).head()
+            .header("User-Agent", userAgent)
+            .apply { if (token.isNotBlank()) header("Authorization", "Bearer $token") }
+            .build()
+        client.newCall(headReq).execute().use { headResp ->
+            if (!headResp.isSuccessful) {
+                if (headResp.code == 429) error("Another export is already in progress. Try again shortly.")
+                error("Export refused (HTTP ${headResp.code})")
+            }
+        }
+        val getReq = Request.Builder().url(exportUrl).get()
+            .header("User-Agent", userAgent)
+            .apply { if (token.isNotBlank()) header("Authorization", "Bearer $token") }
+            .build()
+        uploadClient.newCall(getReq).execute().use { resp ->
+            if (!resp.isSuccessful) error("Export failed (HTTP ${resp.code})")
+            val body = resp.body ?: error("Empty export response")
+            val out = context.contentResolver.openOutputStream(outputUri) ?: error("Cannot open output file")
+            out.use { stream -> body.byteStream().copyTo(stream) }
+        }
+    }
+
     // ---------------------------------------------------------------- Memos, Relations, Reactions, Shares, Views
 
     suspend fun list(
         filter: String? = null,
-        orderBy: String = "pinned desc, createTime desc",
+        orderBy: String = "pinned desc, create_time desc",
         state: String = "NORMAL",
         pageSize: Int = 1000
     ): List<Memo> = withContext(Dispatchers.IO) {
@@ -837,6 +932,8 @@ internal class MemosApi(
             }
             if ("pinned" in mask) put("pinned", memo.pinned)
             if ("state" in mask) put("state", memo.state)
+            if ("create_time" in mask && memo.createTime.isNotBlank()) put("createTime", memo.createTime)
+            if ("update_time" in mask && memo.updateTime.isNotBlank()) put("updateTime", memo.updateTime)
             if ("location" in mask) {
                 val loc = memo.location
                 if (loc == null) put("location", kotlinx.serialization.json.JsonNull)
@@ -864,7 +961,7 @@ internal class MemosApi(
         do {
             val url = (base.trimEnd('/') + "/api/memos").toHttpUrl().newBuilder()
                 .addQueryParameter("pageSize", "100")
-                .addQueryParameter("orderBy", "createTime asc")
+                .addQueryParameter("orderBy", "create_time asc")
                 .addQueryParameter("state", "NORMAL")
                 .addQueryParameter("filter", "parent == \"${escapeCel(parentName)}\"")
             token?.let { url.addQueryParameter("pageToken", it) }
@@ -963,12 +1060,9 @@ internal class MemosApi(
     suspend fun createMemoView(username: String, title: String, filter: String, emoji: String? = null): MemoView = withContext(Dispatchers.IO) {
         val u = username.removePrefix("users/")
         val body = buildJsonObject {
-            put("parent", "users/$u")
-            putJsonObject("memoView") {
-                put("title", title)
-                put("filter", filter)
-                if (!emoji.isNullOrBlank()) putJsonObject("icon") { put("emoji", emoji) }
-            }
+            put("title", title)
+            put("filter", filter)
+            if (!emoji.isNullOrBlank()) putJsonObject("icon") { put("emoji", emoji) }
         }.toString()
         apiJson.decodeFromString(request("/api/users/$u/views", "POST", body))
     }
@@ -1041,7 +1135,7 @@ internal class MemosApi(
     }
 
     suspend fun listSpaceMembers(spaceName: String): List<SpaceMember> = withContext(Dispatchers.IO) {
-        apiJson.decodeFromString<SpaceMemberList>(request("/api/$spaceName/members")).members
+        apiJson.decodeFromString<SpaceMemberList>(request("/api/$spaceName/members")).spaceMembers
     }
 
     suspend fun updateSpaceMemberRole(memberName: String, user: String, role: String): SpaceMember = withContext(Dispatchers.IO) {
@@ -1061,12 +1155,12 @@ internal class MemosApi(
     }
 
     suspend fun listSpaceInvitations(spaceName: String): List<SpaceInvitation> = withContext(Dispatchers.IO) {
-        apiJson.decodeFromString<SpaceInvitationList>(request("/api/$spaceName/invitations")).invitations
+        apiJson.decodeFromString<SpaceInvitationList>(request("/api/$spaceName/invitations")).spaceInvitations
     }
 
     suspend fun listUserSpaceInvitations(username: String): List<SpaceInvitation> = withContext(Dispatchers.IO) {
         val u = username.removePrefix("users/")
-        apiJson.decodeFromString<SpaceInvitationList>(request("/api/users/$u/spaceInvitations")).invitations
+        apiJson.decodeFromString<SpaceInvitationList>(request("/api/users/$u/spaceInvitations")).spaceInvitations
     }
 
     suspend fun createSpaceInvitation(spaceName: String, inviteeUsername: String, role: String): SpaceInvitation = withContext(Dispatchers.IO) {
@@ -1153,12 +1247,24 @@ internal class MemosApi(
         attachment.externalLink.takeIf { it.startsWith("https://") || it.startsWith("http://") }
             ?: (base.trimEnd('/') + "/file/attachments/${attachmentUid(attachment)}")
 
+    private fun withShareQueryParam(link: String, param: String): String? {
+        if (link.isBlank() || !link.contains("share_token=")) return null
+        val parsed = runCatching { link.toHttpUrl() }.getOrNull() ?: return null
+        return parsed.newBuilder().setQueryParameter(param, "true").build().toString()
+    }
+
     fun thumbnailUrl(attachment: Attachment): String =
-        attachment.externalLink.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        withShareQueryParam(attachment.externalLink, "thumbnail")
+            ?: attachment.externalLink.takeIf { it.startsWith("https://") || it.startsWith("http://") }
             ?: (base.trimEnd('/') + "/file/attachments/${attachmentUid(attachment)}?thumbnail=true")
 
     fun motionUrl(attachment: Attachment): String =
-        base.trimEnd('/') + "/file/attachments/${attachmentUid(attachment)}?motion=true"
+        withShareQueryParam(attachment.externalLink, "motion")
+            ?: (base.trimEnd('/') + "/file/attachments/${attachmentUid(attachment)}?motion=true")
+
+    fun userAvatarUrl(u: User): String =
+        u.avatarUrl.takeIf { it.startsWith("data:") || it.startsWith("http://") || it.startsWith("https://") }
+            ?: (base.trimEnd('/') + "/file/users/${Uri.encode(u.username)}/avatar")
 
     fun resolveMarkdownUrl(rawUrl: String): String = when {
         rawUrl.startsWith("http://") || rawUrl.startsWith("https://") -> rawUrl
@@ -1199,6 +1305,15 @@ internal class MemosApi(
         fetchImageBitmapUrl(thumbnailUrl(attachment), cacheDir, "thumb_${attachmentUid(attachment)}", maxEdge)
 
     suspend fun fetchImageBitmapUrl(url: String, cacheDir: File, cacheKey: String? = null, maxEdge: Int = 1024): Bitmap? = withContext(Dispatchers.IO) {
+        if (url.startsWith("data:image/", ignoreCase = true) && url.contains(";base64,")) {
+            val key = cacheKey ?: url.hashCode().toUInt().toString()
+            ThumbnailCache.get(key)?.let { return@withContext it }
+            val b64 = url.substringAfter(";base64,")
+            val raw = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: return@withContext null
+            val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size)
+            if (bmp != null) ThumbnailCache.put(key, bmp)
+            return@withContext bmp
+        }
         val resolved = resolveMarkdownUrl(url)
         val key = cacheKey ?: resolved.hashCode().toUInt().toString()
         ThumbnailCache.get(key)?.let { return@withContext it }
@@ -1298,6 +1413,7 @@ internal class MemosApi(
         context: Context,
         item: UploadItem,
         includeMediaMetadata: Boolean = true,
+        replaceAttachmentName: String? = null,
         onProgress: (Long, Long) -> Unit
     ): Attachment = withContext(Dispatchers.IO) {
         val total = item.size.takeIf { it > 0 } ?: 0L
@@ -1336,6 +1452,7 @@ internal class MemosApi(
                                     put("mediaMetadata", apiJson.encodeToJsonElement(MediaMetadata.serializer(), meta))
                                 }
                             }
+                            if (!replaceAttachmentName.isNullOrBlank()) put("replaceAttachment", replaceAttachmentName)
                             if (total > 0) put("totalSize", total)
                         }
                     } else put("uploadId", uploadId)
@@ -1447,6 +1564,24 @@ private fun decodeScaledBitmap(file: File, maxEdge: Int): Bitmap? {
     val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees) }, true)
     if (rotated !== bitmap) bitmap.recycle()
     return rotated
+}
+
+internal fun parseExifRationalOrNull(raw: String?) = raw
+
+internal fun encodeAvatarDataUri(context: Context, uri: Uri): String {
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+    var sample = 1
+    while (max(opts.outWidth, opts.outHeight) / sample > 512) sample *= 2
+    val bmp = context.contentResolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+    } ?: error("Cannot decode image")
+    val baos = java.io.ByteArrayOutputStream()
+    bmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+    bmp.recycle()
+    val bytes = baos.toByteArray()
+    require(bytes.size <= 1_800_000) { "Avatar image is too large" }
+    return "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
 }
 
 internal fun extractImageMetadata(context: Context, uri: Uri): MediaMetadata? = runCatching {

@@ -2,8 +2,12 @@ package com.nejuni.umeos
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +29,7 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
@@ -45,8 +50,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -145,10 +152,12 @@ internal fun SettingsContent(
     localMode: Boolean,
     offlineMode: Boolean,
     generalSetting: GeneralUserSetting,
+    editorSetting: EditorUserSetting = EditorUserSetting(),
     tagsSetting: TagsSetting,
     tagCounts: Map<String, Int>,
     spaces: List<Space>,
     memoViews: List<MemoView>,
+    unreadNotificationCount: Int = 0,
     sseEnabled: Boolean,
     sseConnected: Boolean,
     pollingFallback: Boolean,
@@ -157,6 +166,7 @@ internal fun SettingsContent(
     onTheme: (Palette) -> Unit,
     onUserUpdated: (User) -> Unit,
     onGeneralSettingUpdated: (GeneralUserSetting) -> Unit,
+    onEditorSettingUpdated: (EditorUserSetting) -> Unit = {},
     onTagsSettingUpdated: (TagsSetting) -> Unit,
     onSpacesUpdated: (List<Space>) -> Unit,
     onViewsUpdated: (List<MemoView>) -> Unit,
@@ -186,6 +196,29 @@ internal fun SettingsContent(
     var showAttachmentsDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var showAdminDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountConfirm by remember { mutableStateOf(false) }
+    var avatarBitmap by remember(user?.avatarUrl, user?.username) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(user?.avatarUrl, user?.username, api) {
+        avatarBitmap = if (user != null && api != null) {
+            runCatching {
+                api.fetchImageBitmapUrl(api.userAvatarUrl(user), java.io.File(context.cacheDir, "avatars"), "avatar_${user.username}", 256)
+            }.getOrNull()
+        } else null
+    }
+
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && api != null && user != null) {
+            scope.launch {
+                runCatching {
+                    val dataUri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { encodeAvatarDataUri(context, uri) }
+                    val updated = api.updateUser(user.username, avatarUrl = dataUri)
+                    ThumbnailCache.remove("avatar_${user.username}")
+                    onUserUpdated(updated)
+                }
+            }
+        }
+    }
 
     Text(
         "‹ Settings",
@@ -211,9 +244,41 @@ internal fun SettingsContent(
             var msg by remember { mutableStateOf("") }
             var err by remember { mutableStateOf("") }
             Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("@${user.username} · ${user.role} · ${user.state}", color = G.aqua, fontSize = 12.sp)
-                if (user.createTime.isNotBlank()) Text("Joined ${user.createTime.take(10)}", color = G.gray, fontSize = 11.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val avBmp = avatarBitmap
+                    if (avBmp != null) {
+                        Image(
+                            bitmap = avBmp.asImageBitmap(),
+                            contentDescription = "Avatar",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(40.dp).clip(CircleShape)
+                        )
+                    } else {
+                        Icon(Icons.Filled.AccountCircle, null, tint = G.yellow, modifier = Modifier.size(40.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("@${user.username} · ${user.role} · ${user.state}", color = G.aqua, fontSize = 12.sp)
+                        if (user.createTime.isNotBlank()) Text("Joined ${user.createTime.take(10)}", color = G.gray, fontSize = 11.sp)
+                    }
+                }
                 if (online) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GlassPillButton("Set avatar", { avatarPicker.launch("image/*") }, color = G.aqua, height = 32.dp)
+                        if (user.avatarUrl.isNotBlank()) {
+                            GlassPillButton("Clear avatar", {
+                                scope.launch {
+                                    err = ""; msg = ""
+                                    runCatching {
+                                        val updated = api!!.updateUser(user.username, avatarUrl = "")
+                                        ThumbnailCache.remove("avatar_${user.username}")
+                                        avatarBitmap = null
+                                        onUserUpdated(updated)
+                                        msg = "Avatar removed."
+                                    }.onFailure { err = friendlyMessage(it) }
+                                }
+                            }, color = G.fg4, height = 32.dp)
+                        }
+                    }
                     OutlinedTextField(disp, { disp = it }, label = { Text("Display name") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(desc, { desc = it }, label = { Text("Bio / description") }, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
@@ -237,8 +302,9 @@ internal fun SettingsContent(
                             }.onFailure { err = friendlyMessage(it) }
                         }
                     }, color = G.yellow)
+                    GlassPillButton("Delete account", { showDeleteAccountConfirm = true }, color = G.red)
                 }
-                GlassPillButton("Sign out", { onSignOut(null) }, color = G.red)
+                GlassPillButton("Sign out", { onSignOut(null) }, color = G.orange)
             }
         }
     }
@@ -322,6 +388,22 @@ internal fun SettingsContent(
                                 }.padding(horizontal = 9.dp, vertical = 4.dp)
                         ) { Text(vis, color = if (active) G.yellow else G.fg, fontSize = 11.sp) }
                     }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Markdown source mode (server)", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = editorSetting.sourceMode,
+                        onCheckedChange = { checked ->
+                            scope.launch {
+                                err = ""
+                                runCatching {
+                                    val updated = api!!.updateUserEditorSetting(user!!.username, checked)
+                                    onEditorSettingUpdated(updated)
+                                }.onFailure { err = friendlyMessage(it) }
+                            }
+                        },
+                        colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow)
+                    )
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Send EXIF metadata on upload", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
@@ -491,6 +573,7 @@ internal fun SettingsContent(
         SettingsPill(
             icon = Icons.Filled.Notifications,
             title = "Notifications & invites",
+            subtitle = if (unreadNotificationCount > 0) "$unreadNotificationCount unread" else "",
             expanded = openSection == "notifs",
             onClick = { toggle("notifs") }
         )
@@ -589,6 +672,7 @@ internal fun SettingsContent(
             var newTitle by remember { mutableStateOf("") }
             var newFilter by remember { mutableStateOf("") }
             var newEmoji by remember { mutableStateOf("📌") }
+            var editingView by remember { mutableStateOf<MemoView?>(null) }
             var err by remember { mutableStateOf("") }
             Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
@@ -598,6 +682,12 @@ internal fun SettingsContent(
                             Text("${view.icon?.emoji.orEmpty()} ${view.title}".trim(), color = G.fg, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                             Text(view.filter, color = G.gray, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        IconButton(onClick = {
+                            editingView = view
+                            newTitle = view.title
+                            newFilter = view.filter
+                            newEmoji = view.icon?.emoji ?: "📌"
+                        }, modifier = Modifier.size(28.dp)) { Icon(Icons.Filled.Edit, "Edit view", tint = G.aqua, modifier = Modifier.size(15.dp)) }
                         if (idx > 0) {
                             IconButton(onClick = {
                                 val reordered = memoViews.toMutableList().apply { add(idx - 1, removeAt(idx)) }
@@ -631,16 +721,29 @@ internal fun SettingsContent(
                     OutlinedTextField(newTitle, { newTitle = it }, label = { Text("Title") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
                 }
                 OutlinedTextField(newFilter, { newFilter = it }, label = { Text("CEL filter") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
-                GlassPillButton("Add view", {
-                    scope.launch {
-                        err = ""
-                        runCatching {
-                            val created = api!!.createMemoView(user!!.username, newTitle.trim(), newFilter.trim(), newEmoji.trim().ifBlank { null })
-                            onViewsUpdated(memoViews + created)
-                            newTitle = ""; newFilter = ""
-                        }.onFailure { err = friendlyMessage(it) }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GlassPillButton(if (editingView == null) "Add view" else "Save view", {
+                        scope.launch {
+                            err = ""
+                            runCatching {
+                                val ed = editingView
+                                val icon = newEmoji.trim().takeIf { it.isNotBlank() }?.let { MemoIcon(emoji = it) }
+                                if (ed == null) {
+                                    val created = api!!.createMemoView(user!!.username, newTitle.trim(), newFilter.trim(), icon?.emoji)
+                                    onViewsUpdated(memoViews + created)
+                                } else {
+                                    val updated = api!!.updateMemoView(ed.copy(title = newTitle.trim(), filter = newFilter.trim(), icon = icon))
+                                    onViewsUpdated(memoViews.map { if (it.name == ed.name) updated else it })
+                                    editingView = null
+                                }
+                                newTitle = ""; newFilter = ""
+                            }.onFailure { err = friendlyMessage(it) }
+                        }
+                    }, color = G.yellow, enabled = newTitle.isNotBlank() && newFilter.isNotBlank())
+                    if (editingView != null) {
+                        GlassPillButton("Cancel", { editingView = null; newTitle = ""; newFilter = "" }, color = G.fg4)
                     }
-                }, color = G.yellow, enabled = newTitle.isNotBlank() && newFilter.isNotBlank())
+                }
             }
         }
     }
@@ -657,6 +760,7 @@ internal fun SettingsContent(
             var hooks by remember { mutableStateOf<List<UserWebhook>>(emptyList()) }
             var name by remember { mutableStateOf("") }
             var url by remember { mutableStateOf("") }
+            var editingHook by remember { mutableStateOf<UserWebhook?>(null) }
             var revealedSecret by remember { mutableStateOf("") }
             var err by remember { mutableStateOf("") }
             LaunchedEffect(Unit) {
@@ -669,16 +773,28 @@ internal fun SettingsContent(
                 }
                 OutlinedTextField(name, { name = it }, label = { Text("Display name") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(url, { url = it }, label = { Text("Webhook URL") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
-                GlassPillButton("Add webhook", {
-                    scope.launch {
-                        err = ""
-                        runCatching {
-                            val created = api!!.createWebhook(user!!.username, name.trim(), url.trim())
-                            hooks = hooks + created
-                            name = ""; url = ""
-                        }.onFailure { err = friendlyMessage(it) }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GlassPillButton(if (editingHook == null) "Add webhook" else "Save webhook", {
+                        scope.launch {
+                            err = ""
+                            runCatching {
+                                val ed = editingHook
+                                if (ed == null) {
+                                    val created = api!!.createWebhook(user!!.username, name.trim(), url.trim())
+                                    hooks = hooks + created
+                                } else {
+                                    val updated = api!!.updateWebhook(ed.name, name.trim(), url.trim())
+                                    hooks = hooks.map { if (it.name == ed.name) updated else it }
+                                    editingHook = null
+                                }
+                                name = ""; url = ""
+                            }.onFailure { err = friendlyMessage(it) }
+                        }
+                    }, color = G.yellow, enabled = url.isNotBlank())
+                    if (editingHook != null) {
+                        GlassPillButton("Cancel", { editingHook = null; name = ""; url = "" }, color = G.fg4)
                     }
-                }, color = G.yellow, enabled = url.isNotBlank())
+                }
                 hooks.forEach { h ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).clickable {
@@ -690,12 +806,15 @@ internal fun SettingsContent(
                             Text(h.displayName.ifBlank { h.url }, color = G.fg, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${h.url} · tap for secret", color = G.gray, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        IconButton(onClick = { editingHook = h; name = h.displayName; url = h.url }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Filled.Edit, "Edit webhook", tint = G.aqua, modifier = Modifier.size(16.dp))
+                        }
                         IconButton(onClick = {
                             scope.launch {
                                 runCatching { api!!.deleteWebhook(h.name); hooks = hooks.filterNot { it.name == h.name } }
                                     .onFailure { err = friendlyMessage(it) }
                             }
-                        }) { Icon(Icons.Filled.Delete, "Delete webhook", tint = G.red, modifier = Modifier.size(18.dp)) }
+                        }, modifier = Modifier.size(30.dp)) { Icon(Icons.Filled.Delete, "Delete webhook", tint = G.red, modifier = Modifier.size(16.dp)) }
                     }
                 }
             }
@@ -903,6 +1022,26 @@ internal fun SettingsContent(
             api = api,
             onDismiss = { showAdminDialog = false }
         )
+    }
+    if (showDeleteAccountConfirm && api != null && user != null) {
+        GlassDialog(onDismissRequest = { showDeleteAccountConfirm = false }) {
+            Text("Delete @${user.username}?", color = G.fg, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(6.dp))
+            Text("This permanently deletes your account and all data.", color = G.fg4, fontSize = 13.sp)
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                GlassPillButton("Cancel", { showDeleteAccountConfirm = false }, color = G.fg, tint = G.bg3)
+                GlassPillButton("Delete permanently", {
+                    scope.launch {
+                        runCatching {
+                            api.deleteUser(user.username)
+                            showDeleteAccountConfirm = false
+                            onSignOut(null)
+                        }
+                    }
+                }, color = G.red)
+            }
+        }
     }
 }
 
