@@ -85,6 +85,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -341,13 +349,14 @@ private class PinnedStore(context: android.content.Context) {
 
 private class MemosApi(private val base: String, private val pat: String) {
     private val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).writeTimeout(30, TimeUnit.SECONDS).build()
-    private fun request(path: String, method: String = "GET", body: String? = null): String {
+    private val uploadClient = client.newBuilder().readTimeout(120, TimeUnit.SECONDS).writeTimeout(120, TimeUnit.SECONDS).build()
+    private fun request(path: String, method: String = "GET", body: String? = null, http: OkHttpClient = client): String {
         val targetUrl = if (path.startsWith("http://") || path.startsWith("https://")) path else base.trimEnd('/') + path
         val builder = Request.Builder().url(targetUrl.toHttpUrl())
             .header("Authorization", "Bearer $pat").header("Accept", "application/json")
         if (body != null) builder.header("Content-Type", "application/json").method(method, body.toRequestBody("application/json".toMediaType()))
         else builder.method(method, null)
-        client.newCall(builder.build()).execute().use { response ->
+        http.newCall(builder.build()).execute().use { response ->
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 val message = runCatching { json.decodeFromString<ApiError>(text).message }.getOrDefault("HTTP ${response.code}")
@@ -451,7 +460,7 @@ private class MemosApi(private val base: String, private val pat: String) {
         attachmentUrl(attachment),
         if (attachment.externalLink.isBlank()) mapOf("Authorization" to "Bearer $pat") else emptyMap()
     )
-    suspend fun downloadAttachment(attachment: Attachment, outputDir: File): File = withContext(Dispatchers.IO) {
+    suspend fun downloadAttachment(attachment: Attachment, outputDir: File, onProgress: ((Long, Long) -> Unit)? = null): File = withContext(Dispatchers.IO) {
         if (!outputDir.exists() && !outputDir.mkdirs()) error("Cannot create attachment cache")
         cachedAttachment(attachment, outputDir)?.let { return@withContext it }
         val output = attachmentCacheFile(attachment, outputDir)
@@ -462,10 +471,88 @@ private class MemosApi(private val base: String, private val pat: String) {
             if (!response.isSuccessful) error("Attachment download failed (HTTP ${response.code})")
             val body = response.body ?: error("Attachment response was empty")
             val temp = File(outputDir, "${output.name}.tmp")
-            body.byteStream().use { input -> temp.outputStream().use { out -> input.copyTo(out) } }
+            val total = body.contentLength().takeIf { it > 0 } ?: attachment.size
+            body.byteStream().use { input ->
+                temp.outputStream().use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    var done = 0L
+                    var lastReport = 0L
+                    onProgress?.invoke(0L, total)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        out.write(buffer, 0, read)
+                        done += read
+                        val now = System.nanoTime()
+                        if (onProgress != null && now - lastReport > 80_000_000L) { lastReport = now; onProgress(done, total) }
+                    }
+                    onProgress?.invoke(done, total)
+                }
+            }
             if (!temp.renameTo(output)) { temp.copyTo(output, overwrite = true); temp.delete() }
         }
         output
+    }
+    /** Chunked upload (docs/06 section 6.8). Returns the new, still unlinked attachment. */
+    suspend fun uploadAttachment(context: android.content.Context, item: UploadItem, onProgress: (Long, Long) -> Unit): Attachment = withContext(Dispatchers.IO) {
+        val total = item.size.takeIf { it > 0 } ?: 0L
+        val input = context.contentResolver.openInputStream(item.uri) ?: error("Cannot read ${item.filename}")
+        input.use { stream ->
+            fun readChunk(size: Int): ByteArray {
+                val buffer = ByteArray(size)
+                var n = 0
+                while (n < size) {
+                    val r = stream.read(buffer, n, size - n)
+                    if (r < 0) break
+                    n += r
+                }
+                return if (n == size) buffer else buffer.copyOf(n)
+            }
+            var chunkSize = 1 shl 20
+            var current = readChunk(chunkSize)
+            var uploadId = ""
+            var offset = 0L
+            var first = true
+            onProgress(0L, total)
+            while (true) {
+                val next = readChunk(chunkSize)
+                val finish = next.isEmpty()
+                val body = buildJsonObject {
+                    if (first) {
+                        putJsonObject("spec") {
+                            putJsonObject("attachment") { put("filename", item.filename); put("type", item.mime) }
+                            if (total > 0) put("totalSize", total)
+                        }
+                    } else put("uploadId", uploadId)
+                    put("writeOffset", offset)
+                    if (current.isNotEmpty()) put("data", android.util.Base64.encodeToString(current, android.util.Base64.NO_WRAP))
+                    put("finishWrite", finish)
+                }
+                val reply = json.parseToJsonElement(request("/api/attachments:upload", "POST", body.toString(), uploadClient)).jsonObject
+                uploadId = reply["uploadId"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: uploadId
+                reply["maxChunkSize"]?.jsonPrimitive?.content?.toLongOrNull()?.let { max ->
+                    if (max > 0) chunkSize = minOf(max, 2L * 1024 * 1024).toInt()
+                }
+                offset += current.size
+                onProgress(offset, total)
+                if (finish) {
+                    val attachment = reply["attachment"] as? JsonObject ?: error("Upload finished without an attachment")
+                    return@withContext json.decodeFromJsonElement(Attachment.serializer(), attachment)
+                }
+                current = next
+                first = false
+            }
+            @Suppress("UNREACHABLE_CODE")
+            error("unreachable")
+        }
+    }
+    /** Replaces the memo's attachment set (docs/05 section 5.8.2). */
+    suspend fun setAttachments(memoName: String, names: List<String>) = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("name", memoName)
+            putJsonArray("attachments") { names.forEach { n -> add(buildJsonObject { put("name", n) }) } }
+        }
+        request("/api/$memoName/attachments", "PATCH", body.toString())
     }
     suspend fun create(content: String, memoId: String? = null) = withContext(Dispatchers.IO) {
         val path = "/api/memos" + (memoId?.let { "?memoId=$it" } ?: "")
@@ -534,6 +621,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     val pinnedStore = remember { PinnedStore(context) }
     var pinned by remember { mutableStateOf<List<PinnedRecord>>(emptyList()) }
     val featureIndex = remember { PrivateFeatureIndex(context) }
+    var uploadTransfer by remember { mutableStateOf<Transfer?>(null) }
+    var stagedAttachments by remember { mutableStateOf<List<Attachment>>(emptyList()) }
     val cachedFeatureIndex = remember { featureIndex.read() }
     val saved = remember { settings.read() }
     val hasSavedConfig = saved.first.isNotBlank() && saved.second.isNotBlank()
@@ -571,6 +660,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
             try { action() } catch (e: Exception) { error = e.message ?: "Request failed" } finally { busy = false }
         }
     }
+    LaunchedEffect(selected == null) { if (selected == null) stagedAttachments = emptyList() }
     LaunchedEffect(Unit) {
         pinned = runCatching { pinnedStore.all() }.getOrDefault(emptyList())
     }
@@ -721,7 +811,39 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                 onToggle = { editing = !editing },
                 busy = busy,
                 error = error,
-                attachments = selected?.attachments.orEmpty(),
+                attachments = (selected?.attachments.orEmpty() + stagedAttachments).distinctBy { it.name },
+                transfer = uploadTransfer,
+                onUpload = { items ->
+                    if (localMode || offlineMode) {
+                        Toast.makeText(context, "Attachments need a server connection.", Toast.LENGTH_LONG).show()
+                    } else scope.launch {
+                        val api = MemosApi(base, pat)
+                        for (item in items) {
+                            val t = Transfer(item.filename, true, item.size.coerceAtLeast(0L))
+                            uploadTransfer = t
+                            try {
+                                val uploaded = api.uploadAttachment(context, item) { done, total -> t.done = done; if (total > 0) t.total = total }
+                                val cur = selected
+                                val linkNow = cur != null && cur.name.startsWith("memos/") && !cur.offlineOnly && cur.offlineId == null
+                                if (linkNow && cur != null) {
+                                    val existing = api.attachments(cur.name)
+                                    val all = (existing + uploaded).distinctBy { it.name }
+                                    api.setAttachments(cur.name, all.map { it.name })
+                                    selected = cur.copy(attachments = all)
+                                    memos = memos.map { if (it.name == cur.name) it.copy(attachments = all) else it }
+                                } else {
+                                    stagedAttachments = stagedAttachments + uploaded
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "Upload failed: ${e.message ?: item.filename}", Toast.LENGTH_LONG).show()
+                            } finally {
+                                uploadTransfer = null
+                            }
+                        }
+                    }
+                },
                 comments = CommentsUi(
                     enabled = commentsEnabled,
                     open = commentsOpen,
@@ -768,7 +890,7 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                     MediaLoader(
                         cached = { api.cachedAttachment(it, dir) },
                         stream = { api.attachmentStream(it) },
-                        download = { api.downloadAttachment(it, dir) }
+                        downloadTracked = { a, progress -> api.downloadAttachment(a, dir, progress) }
                     )
                 },
                 onBack = { selected = null; error = "" },
@@ -803,10 +925,24 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                                 createdAt = existingPending?.createdAt ?: current?.createTime.orEmpty())
                             var saveFailure: Exception? = null
                             var serverCreateTime = ""
+                            var linkedAttachments: List<Attachment>? = null
                             try {
                                 val response = if (targetName == null) api.create(draft.text, localId)
                                     else api.update(Memo(name = targetName, visibility = current?.visibility ?: "PRIVATE"), draft.text)
                                 serverCreateTime = runCatching { json.decodeFromString<Memo>(response).createTime }.getOrDefault("")
+                                if (stagedAttachments.isNotEmpty()) {
+                                    val memoName = targetName ?: "memos/$localId"
+                                    try {
+                                        val existing = if (targetName != null) runCatching { api.attachments(memoName) }.getOrDefault(current?.attachments.orEmpty()) else emptyList()
+                                        val all = (existing + stagedAttachments).distinctBy { it.name }
+                                        api.setAttachments(memoName, all.map { it.name })
+                                        linkedAttachments = all
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Saved, but attaching files failed: ${e.message}", Toast.LENGTH_LONG).show()
+                                    }
+                                }
                                 offlineStore.remove(staged.id)
                             } catch (e: CancellationException) {
                                 throw e
@@ -830,7 +966,8 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                                     snippet = draft.text.lineSequence().firstOrNull { it.isNotBlank() }?.take(240).orEmpty(),
                                     offlineId = null,
                                     offlineOnly = false,
-                                    neverSync = false
+                                    neverSync = false,
+                                    attachments = linkedAttachments ?: current?.attachments.orEmpty()
                                 )
                                 memos = listOf(savedMemo) + memos.filterNot { it.name == savedMemo.name }
                                 val updatedCreated = serverCreateTime.ifBlank { savedMemo.createTime.ifBlank { Instant.now().toString() } }
@@ -1388,6 +1525,7 @@ internal fun formatAttachmentSize(bytes: Long): String = when {
     editing: Boolean,
     canSave: Boolean,
     onBack: () -> Unit,
+    onAdd: () -> Unit,
     onTop: () -> Unit,
     onBottom: () -> Unit,
     onHeadings: () -> Unit,
@@ -1398,7 +1536,7 @@ internal fun formatAttachmentSize(bytes: Long): String = when {
 ) {
     @Composable fun PillIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, active: Boolean = false, onClick: () -> Unit) {
         Box(
-            Modifier.size(36.dp).clip(CircleShape)
+            Modifier.size(34.dp).clip(CircleShape)
                 .then(if (active) Modifier.background(G.fg.copy(alpha = 0.10f)).border(1.dp, G.fg.copy(alpha = 0.22f), CircleShape) else Modifier)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center
@@ -1416,6 +1554,7 @@ internal fun formatAttachmentSize(bytes: Long): String = when {
             Modifier.height(44.dp).glass(Glass.pill, tint = G.bg2, strength = 1f).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            PillIcon(Icons.Filled.Add, "Add attachment", onClick = onAdd)
             PillIcon(Icons.Filled.VerticalAlignTop, "Go to top of note", onClick = onTop)
             PillIcon(Icons.Filled.VerticalAlignBottom, "Go to end of note", onClick = onBottom)
             PillIcon(Icons.Filled.Toc, "Go to heading", onClick = onHeadings)
@@ -1444,6 +1583,8 @@ internal fun formatAttachmentSize(bytes: Long): String = when {
     attachments: List<Attachment>,
     comments: CommentsUi,
     media: MediaLoader,
+    transfer: Transfer?,
+    onUpload: (List<UploadItem>) -> Unit,
     onBack: () -> Unit,
     onSave: () -> Unit
 ) {
@@ -1455,6 +1596,7 @@ internal fun formatAttachmentSize(bytes: Long): String = when {
     val coroutineScope = rememberCoroutineScope()
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var showHeadings by remember { mutableStateOf(false) }
+    var showAdd by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var viewerIndex by remember { mutableStateOf<Int?>(null) }
     val playable = attachments
@@ -1512,6 +1654,7 @@ internal fun formatAttachmentSize(bytes: Long): String = when {
             editing = editing,
             canSave = !busy && draft.text.isNotBlank(),
             onBack = { keyboard?.hide(); onBack() },
+            onAdd = { keyboard?.hide(); showAdd = true },
             onTop = {
                 if (editing) {
                     onDraft(draft, draft.copy(selection = TextRange(0)))
@@ -1538,6 +1681,7 @@ internal fun formatAttachmentSize(bytes: Long): String = when {
             onSave = onSave
         )
         AttachmentStrip(attachments, onAttachmentClick)
+        transfer?.let { TransferBar(it, Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).glass(strength = 0.8f)) {
             if (editing) {
                 EditorView(draft, { onDraft(draft, it) }, scroll, focus, layout, { layout = it })
@@ -1553,6 +1697,7 @@ internal fun formatAttachmentSize(bytes: Long): String = when {
         if (editing) FormatBar { transform -> onDraft(draft, transform(draft)) }
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
     }
+    if (showAdd) AddAttachmentDialog(onDismiss = { showAdd = false }, onPicked = onUpload)
     viewerIndex?.let { start ->
         MediaViewer(playable, start, media, onExternal = openExternally, onClose = { viewerIndex = null })
     }

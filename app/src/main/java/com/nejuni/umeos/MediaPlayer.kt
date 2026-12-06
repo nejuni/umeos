@@ -23,8 +23,14 @@ import android.widget.VideoView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -98,8 +104,10 @@ class MediaStream(val url: String, val headers: Map<String, String>)
 class MediaLoader(
     val cached: (Attachment) -> File?,
     val stream: (Attachment) -> MediaStream,
-    val download: suspend (Attachment) -> File
-)
+    val downloadTracked: suspend (Attachment, (Long, Long) -> Unit) -> File
+) {
+    suspend fun download(attachment: Attachment): File = downloadTracked(attachment) { _, _ -> }
+}
 
 /** Opens a downloaded attachment in another app (view for media, share for other files). */
 fun openAttachmentExternally(context: Context, attachment: Attachment, file: File) {
@@ -176,8 +184,8 @@ private fun PauseOnStop(onStop: () -> Unit) {
 }
 
 /**
- * Full-screen glass viewer for the memo's image, video and audio attachments.
- * [items] must only hold attachments for which [mediaKindOf] is not null.
+ * Full-screen glass viewer for a memo's attachments. Swipe left/right (or use the arrows) to move
+ * between them. Images, video and audio play inline; other files show a card with download and open.
  */
 @Composable
 fun MediaViewer(
@@ -188,12 +196,24 @@ fun MediaViewer(
     onClose: () -> Unit
 ) {
     if (items.isEmpty()) { LaunchedEffect(Unit) { onClose() }; return }
-    var index by remember { mutableIntStateOf(startIndex.coerceIn(0, items.lastIndex)) }
-    val item = items[index]
+    val pager = rememberPagerState(initialPage = startIndex.coerceIn(0, items.lastIndex)) { items.size }
+    val item = items[pager.currentPage.coerceIn(0, items.lastIndex)]
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
     var pendingFile by remember { mutableStateOf<File?>(null) }
+    val transfer = remember { mutableStateOf<Transfer?>(null) }
+    val tracked = remember(loader) {
+        MediaLoader(loader.cached, loader.stream) { a, _ ->
+            val t = Transfer(a.filename, false, a.size)
+            transfer.value = t
+            try {
+                loader.downloadTracked(a) { done, total -> t.done = done; if (total > 0) t.total = total }
+            } finally {
+                if (transfer.value === t) transfer.value = null
+            }
+        }
+    }
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(item.type.ifBlank { "application/octet-stream" })
     ) { target ->
@@ -213,13 +233,14 @@ fun MediaViewer(
         }
     }
     val download: () -> Unit = {
+        val current = items[pager.currentPage.coerceIn(0, items.lastIndex)]
         if (!saving) scope.launch {
             saving = true
             try {
-                val file = loader.download(item)
-                val name = safeFileName(item)
+                val file = tracked.download(current)
+                val name = safeFileName(current)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val mime = item.type.ifBlank { "application/octet-stream" }
+                    val mime = current.type.ifBlank { "application/octet-stream" }
                     val ok = withContext(Dispatchers.IO) { saveToDownloads(context, file, name, mime) }
                     Toast.makeText(context, if (ok) "Saved to Downloads: $name" else "Could not save file", Toast.LENGTH_LONG).show()
                 } else {
@@ -235,43 +256,54 @@ fun MediaViewer(
             }
         }
     }
+    val go: (Int) -> Unit = { delta ->
+        scope.launch { pager.animateScrollToPage((pager.currentPage + delta + items.size) % items.size) }
+    }
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.95f))) {
-            key(index, item.name) {
-                when (mediaKindOf(item)) {
-                    MediaKind.IMAGE -> ImagePane(item, loader, onExternal)
-                    MediaKind.VIDEO -> VideoPane(item, loader)
-                    MediaKind.AUDIO -> AudioPane(item, loader)
-                    null -> FilePane(item)
-                }
+            HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), key = { items[it].name + it }) { page ->
+                val att = items[page]
+                // Only the settled page plays, so a half-swiped neighbour never starts a video or sound.
+                if (pager.settledPage == page) {
+                    when (mediaKindOf(att)) {
+                        MediaKind.IMAGE -> ImagePane(att, tracked)
+                        MediaKind.VIDEO -> VideoPane(att, tracked)
+                        MediaKind.AUDIO -> AudioPane(att, tracked)
+                        null -> FilePane(att)
+                    }
+                } else Box(Modifier.fillMaxSize())
             }
-            Row(
-                Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding()
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .clip(Glass.bar).background(Color.Black.copy(alpha = 0.6f)).glass(Glass.bar)
-                    .padding(horizontal = 2.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onClose, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.Close, "Close", tint = G.fg) }
-                Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                    Text(item.filename, color = G.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        if (items.size > 1) "${index + 1} / ${items.size} · ${item.type}" else item.type,
-                        color = G.gray, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall
-                    )
+            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(Glass.bar).background(Color.Black.copy(alpha = 0.6f)).glass(Glass.bar)
+                        .padding(horizontal = 2.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onClose, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.Close, "Close", tint = G.fg) }
+                    Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                        Text(item.filename, color = G.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (items.size > 1) "${pager.currentPage + 1} / ${items.size} · ${item.type}" else item.type,
+                            color = G.gray, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    if (items.size > 1) {
+                        IconButton(onClick = { go(-1) }, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.ChevronLeft, "Previous", tint = G.fg) }
+                        IconButton(onClick = { go(1) }, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.ChevronRight, "Next", tint = G.fg) }
+                    }
+                    IconButton(onClick = download, enabled = !saving, modifier = Modifier.size(42.dp)) {
+                        if (saving) CircularProgressIndicator(color = G.yellow, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                        else Icon(Icons.Filled.FileDownload, "Download", tint = G.yellow)
+                    }
+                    IconButton(onClick = { onExternal(item) }, modifier = Modifier.size(42.dp)) { Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open with another app", tint = G.fg) }
                 }
-                if (items.size > 1) {
-                    IconButton(onClick = { index = (index - 1 + items.size) % items.size }, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.ChevronLeft, "Previous", tint = G.fg) }
-                    IconButton(onClick = { index = (index + 1) % items.size }, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.ChevronRight, "Next", tint = G.fg) }
+                transfer.value?.takeIf { it.total >= 1_048_576L || it.total <= 0L }?.let {
+                    TransferBar(it, Modifier.padding(top = 8.dp))
                 }
-                IconButton(onClick = download, enabled = !saving, modifier = Modifier.size(42.dp)) {
-                    if (saving) CircularProgressIndicator(color = G.yellow, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                    else Icon(Icons.Filled.FileDownload, "Download", tint = G.yellow)
-                }
-                IconButton(onClick = { onExternal(item) }, modifier = Modifier.size(42.dp)) { Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open with another app", tint = G.fg) }
             }
         }
     }
@@ -378,7 +410,7 @@ private fun decodeImage(file: File, maxEdge: Int = 2560): Bitmap? {
 }
 
 @Composable
-private fun ImagePane(item: Attachment, loader: MediaLoader, onExternal: (Attachment) -> Unit) {
+private fun ImagePane(item: Attachment, loader: MediaLoader) {
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(item.name) {
@@ -417,9 +449,19 @@ private fun ImagePane(item: Attachment, loader: MediaLoader, onExternal: (Attach
                         })
                     }
                     .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(1f, 6f)
-                            offset = if (scale <= 1f) Offset.Zero else clamp(offset + pan, scale)
+                        // Pinch always zooms; one-finger pan only moves a zoomed image, so at 1x the pager can swipe.
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                if (event.changes.size > 1 || scale > 1f) {
+                                    val zoom = event.calculateZoom()
+                                    val pan = event.calculatePan()
+                                    scale = (scale * zoom).coerceIn(1f, 6f)
+                                    offset = if (scale <= 1f) Offset.Zero else clamp(offset + pan, scale)
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
+                            } while (event.changes.any { it.pressed })
                         }
                     }
                     .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y)
