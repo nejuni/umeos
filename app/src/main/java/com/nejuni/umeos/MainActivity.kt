@@ -454,8 +454,27 @@ private class CachedMemoStore(context: Context) {
         rec
     }
 
-    suspend fun toggleOfflinePin(serverName: String): CachedMemoRecord? = withContext(Dispatchers.IO) {
-        val existing = find(serverName) ?: return@withContext null
+    suspend fun toggleOfflinePin(memo: Memo): CachedMemoRecord? = withContext(Dispatchers.IO) {
+        if (!memo.name.startsWith("memos/")) return@withContext null
+        val existing = find(memo.name) ?: CachedMemoRecord(
+            serverName = memo.name,
+            content = memo.content,
+            snippet = memo.snippet,
+            visibility = memo.visibility,
+            state = memo.state,
+            space = memo.space,
+            serverPinned = memo.pinned,
+            location = memo.location,
+            tags = memo.tags,
+            property = memo.property,
+            attachments = memo.attachments,
+            relations = memo.relations,
+            reactions = memo.reactions,
+            parent = memo.parent,
+            commentCount = memo.commentCount,
+            createTime = memo.createTime,
+            baseUpdateTime = memo.updateTime
+        )
         val curPinned = existing.offlinePinned ?: existing.serverPinned
         val updated = existing.copy(offlinePinned = !curPinned)
         writeRecord(updated)
@@ -546,7 +565,9 @@ private class DraftStore(context: Context) {
 private fun mergeMemos(
     remote: List<Memo>,
     pending: List<OfflineMemoRecord>,
-    cached: List<CachedMemoRecord> = emptyList()
+    cached: List<CachedMemoRecord> = emptyList(),
+    includeCleanCached: Boolean = false,
+    archiveState: String = "NORMAL"
 ): List<Memo> {
     val cachedByName = cached.associateBy { it.serverName }
     val pendingTargets = pending.mapNotNull { it.targetName }.toSet()
@@ -562,7 +583,13 @@ private fun mergeMemos(
         val cachedRec = cachedByName[m.name]
         if (cachedRec?.offlinePinned != null) m.copy(pinned = cachedRec.offlinePinned) else m
     }
-    return (dirtyMemos + pendingMemos + cleanRemote).distinctBy { memo ->
+    val cleanCached = if (includeCleanCached) {
+        val presentNames = dirtyNames + pendingTargets + cleanRemote.map { it.name }
+        cached.filter { rec ->
+            !rec.dirty && !rec.syncConflict && rec.serverName !in presentNames && rec.state == archiveState
+        }.map { it.toMemo() }
+    } else emptyList()
+    return (dirtyMemos + pendingMemos + cleanRemote + cleanCached).distinctBy { memo ->
         if (memo.offlineOnly && memo.offlineId != null) "offline:${memo.offlineId}"
         else if (memo.name.isNotBlank()) "server:${memo.name}"
         else "offline:${memo.offlineId ?: memo.hashCode()}"
@@ -847,6 +874,7 @@ private fun MemosApp(
         if (autoCacheAllNotes) {
             cachedStore.upsertAllFromServer(remote)
         }
+        cachedStore.clearAllOfflinePins()
         val cachedList = cachedStore.all()
         memos = if (archiveState == "NORMAL" && activeSpaceFilter == null && activeCelFilter.isBlank()) {
             mergeMemos(remote, offlineStore.all(), cachedList)
@@ -1036,7 +1064,7 @@ private fun MemosApp(
             offlineMode = true
             busy = false
         } else if (hasSavedConfig && (pending.isNotEmpty() || cached.any { it.dirty } || settings.deferNetworkUntilRefresh())) {
-            memos = mergeMemos(emptyList(), pending, cached)
+            memos = mergeMemos(emptyList(), pending, cached, includeCleanCached = true, archiveState = archiveState)
             user = User(username = "Offline")
             offlineMode = true
             busy = false
@@ -1055,7 +1083,7 @@ private fun MemosApp(
                 if (e is MemosException && (e.httpCode == 401 || e.grpcCode == 16)) {
                     handleUnauthenticated(friendlyMessage(e))
                 } else {
-                    memos = mergeMemos(emptyList(), pending, cached)
+                    memos = mergeMemos(emptyList(), pending, cached, includeCleanCached = true, archiveState = archiveState)
                     error = if (pending.isNotEmpty() || cached.isNotEmpty()) {
                         "Server unavailable. Cached & device notes are shown here. Tap Refresh to sync."
                     } else friendlyMessage(e)
@@ -1072,10 +1100,21 @@ private fun MemosApp(
     // Re-fetch when active filter/space/archive changes while online
     LaunchedEffect(activeSpaceFilter, archiveState, activeCelFilter, activeMentionFilter) {
         val u = user ?: return@LaunchedEffect
-        if (api == null || localMode || offlineMode) return@LaunchedEffect
+        if (localMode) return@LaunchedEffect
+        if (api == null || offlineMode) {
+            memos = mergeMemos(emptyList(), offlineStore.all(), cachedStore.all(), includeCleanCached = true, archiveState = archiveState)
+            return@LaunchedEffect
+        }
         busy = true
         runCatching { loadRemoteState(api, u) }
-            .onFailure { error = friendlyMessage(it) }
+            .onFailure {
+                error = friendlyMessage(it)
+                if (isServerOfflineFailure(it)) {
+                    offlineMode = true
+                    settings.setDeferNetworkUntilRefresh(true)
+                    memos = mergeMemos(emptyList(), offlineStore.all(), cachedStore.all(), includeCleanCached = true, archiveState = archiveState)
+                }
+            }
         busy = false
     }
 
@@ -1138,7 +1177,7 @@ private fun MemosApp(
                     onlineSearchError = "Online search unavailable; showing local & cached matches. ${friendlyMessage(e)}".trim()
                     if (isServerOfflineFailure(e)) {
                         offlineMode = true
-                        memos = mergeMemos(emptyList(), offlineStore.all(), cachedStore.all())
+                        memos = mergeMemos(emptyList(), offlineStore.all(), cachedStore.all(), includeCleanCached = true, archiveState = archiveState)
                         settings.setDeferNetworkUntilRefresh(true)
                     }
                 }
@@ -1357,7 +1396,7 @@ private fun MemosApp(
                             }
                         } else if (cur != null && cur.name.startsWith("memos/") && (offlineMode || cur.fromCache)) {
                             scope.launch {
-                                val toggled = cachedStore.toggleOfflinePin(cur.name)
+                                val toggled = cachedStore.toggleOfflinePin(cur)
                                 if (toggled != null) {
                                     val m = toggled.toMemo()
                                     selected = m
@@ -1624,7 +1663,13 @@ private fun MemosApp(
                                     // Existing cached server memo edited while offline: save back into CachedMemoStore under the same server ID!
                                     val rec = cachedStore.saveOfflineEdit(current, draft.text, draftVisibility, draftSpace, draftLocation)
                                     val edited = rec.toMemo()
-                                    memos = mergeMemos(memos.filterNot { it.name == targetName }, offlineStore.all(), cachedStore.all())
+                                    memos = mergeMemos(
+                                        memos.filterNot { it.name == targetName },
+                                        offlineStore.all(),
+                                        cachedStore.all(),
+                                        includeCleanCached = true,
+                                        archiveState = archiveState
+                                    )
                                     updateMemoInLists(edited)
                                     refreshCacheStats()
                                     selected = null
@@ -1638,7 +1683,8 @@ private fun MemosApp(
                                         pinned = if (localMode) draftPinned else false
                                     )
                                     val allOff = offlineStore.all()
-                                    memos = if (localMode) allOff.map { it.toMemo() } else mergeMemos(memos, allOff, cachedStore.all())
+                                    memos = if (localMode) allOff.map { it.toMemo() }
+                                    else mergeMemos(memos, allOff, cachedStore.all(), includeCleanCached = offlineMode, archiveState = archiveState)
                                     refreshCacheStats()
                                     selected = null
                                     error = when {
@@ -1653,7 +1699,7 @@ private fun MemosApp(
                                     createdAt = existingPending?.createdAt ?: current?.createTime.orEmpty(),
                                     visibility = draftVisibility, space = draftSpace
                                 )
-                                memos = mergeMemos(memos, offlineStore.all(), cachedStore.all())
+                                memos = mergeMemos(memos, offlineStore.all(), cachedStore.all(), includeCleanCached = offlineMode, archiveState = archiveState)
                                 refreshCacheStats()
                                 selected = null
                                 error = "Saved locally. This note is 9 KiB or larger and will never be sent to the server."
@@ -1707,10 +1753,16 @@ private fun MemosApp(
                                 }
                                 selected = null
                                 if (saveFailure != null) {
-                                    memos = mergeMemos(memos, offlineStore.all(), cachedStore.all())
-                                    refreshCacheStats()
                                     offlineMode = isServerOfflineFailure(saveFailure)
                                     if (offlineMode) settings.setDeferNetworkUntilRefresh(true)
+                                    memos = mergeMemos(
+                                        if (offlineMode) emptyList() else memos,
+                                        offlineStore.all(),
+                                        cachedStore.all(),
+                                        includeCleanCached = offlineMode,
+                                        archiveState = archiveState
+                                    )
+                                    refreshCacheStats()
                                     error = if (offlineMode) {
                                         "Saved locally. Tap Refresh when the server is online to sync notes up to 9 KiB. (${friendlyMessage(saveFailure)})"
                                     } else {
@@ -1796,7 +1848,7 @@ private fun MemosApp(
                             ThumbnailCache.clear()
                             refreshCacheStats()
                             if (offlineMode && !localMode) {
-                                memos = mergeMemos(emptyList(), offlineStore.all(), cachedStore.all())
+                                memos = mergeMemos(emptyList(), offlineStore.all(), cachedStore.all(), includeCleanCached = true, archiveState = archiveState)
                             }
                             Toast.makeText(context, "Unmodified cache cleared", Toast.LENGTH_SHORT).show()
                         }
@@ -1845,7 +1897,7 @@ private fun MemosApp(
                                     updateMemoInLists(hydrated)
                                 }.onFailure { Toast.makeText(context, "Pin failed: ${friendlyMessage(it)}", Toast.LENGTH_LONG).show() }
                             } else if (memo.name.startsWith("memos/") && !localMode) {
-                                val toggled = cachedStore.toggleOfflinePin(memo.name)
+                                val toggled = cachedStore.toggleOfflinePin(memo)
                                 if (toggled != null) {
                                     updateMemoInLists(toggled.toMemo())
                                 }
@@ -1913,7 +1965,7 @@ private fun MemosApp(
                                 offlineMode = isServerOfflineFailure(e)
                                 if (offlineMode) {
                                     settings.setDeferNetworkUntilRefresh(true)
-                                    memos = mergeMemos(emptyList(), offlineStore.all(), cachedStore.all())
+                                    memos = mergeMemos(emptyList(), offlineStore.all(), cachedStore.all(), includeCleanCached = true, archiveState = archiveState)
                                 }
                                 throw e
                             }
@@ -2179,7 +2231,8 @@ private fun MemoListScreen(
 
     val filteredMemos = remember(memos, searchQuery, onlineSearchResults, selectedDate, createdAtByMemo) {
         val query = searchQuery.trim()
-        val candidates = (memos + onlineSearchResults.orEmpty()).distinctBy {
+        val dirtyMemos = memos.filter { it.offlineOnly }
+        val candidates = (dirtyMemos + onlineSearchResults.orEmpty() + memos).distinctBy {
             if (it.offlineOnly && it.name.startsWith("memos/")) it.name else it.offlineId ?: it.name
         }
         candidates.filter { memo ->
@@ -2371,10 +2424,12 @@ private fun MemoListScreen(
                 Spacer(Modifier.height(10.dp))
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(0.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
                     items(filteredMemos, key = { if (it.offlineOnly) "offline:${it.offlineId ?: it.name}" else "server:${it.name}" }) { memo ->
+                        val currentMemo by rememberUpdatedState(memo)
+                        val currentTogglePin by rememberUpdatedState(onTogglePin)
                         val isPinned = memo.pinned
                         val dismissState = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
-                            if (value == SwipeToDismissBoxValue.EndToStart) deleteTarget = memo
-                            else if (value == SwipeToDismissBoxValue.StartToEnd) onTogglePin(memo)
+                            if (value == SwipeToDismissBoxValue.EndToStart) deleteTarget = currentMemo
+                            else if (value == SwipeToDismissBoxValue.StartToEnd) currentTogglePin(currentMemo)
                             false
                         })
                         val swiping = dismissState.dismissDirection != SwipeToDismissBoxValue.Settled
