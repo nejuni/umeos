@@ -6,6 +6,26 @@
 
 <p align="center">A simple Android note app for Memos. Use it with your own server or fully offline.</p>
 
+## Want to try it as a note app?
+
+You need a Memos server to sync notes. There are two easy ways to get one.
+
+**Option 1: PikaPods (easiest)**
+
+1. Sign up at [PikaPods](https://www.pikapods.com/). You get $5 free credit, no credit card needed, which lasts up to 2 months.
+2. Create a self-hosted Memos pod.
+3. Open the pod, create your account, and copy the server URL or a personal access token (PAT).
+4. Paste the URL or token into umeos and sign in.
+5. You can import and export your notes as a `.zip` anytime.
+
+**Option 2: Run it on your Android phone**
+
+1. Download the arm64 binary from the [Memos releases](https://github.com/usememos/memos).
+2. Extract it and give it executable permission in the Termux app.
+3. Run it, then connect umeos to `http://localhost:5230/`.
+
+You can also skip the server and tap **Use offline on this device** to keep notes only on your phone.
+
 ---
 
 ## About
