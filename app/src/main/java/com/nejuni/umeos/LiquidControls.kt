@@ -15,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -863,21 +864,14 @@ fun LiquidCircleButton(
     val dragYAnim = remember { Animatable(0f) }
     val glowAnim = remember { Animatable(0f) }
     val maxDragPx = with(density) { 8.dp.toPx() }
-    val slopPx = with(density) { 26.dp.toPx() }
     val springSpec = remember { spring<Float>(dampingRatio = 0.62f, stiffness = 420f) }
+    val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
             .size(size)
             .semantics(mergeDescendants = true) {
                 this.contentDescription = contentDescription
-                this.role = Role.Button
-                this.onClick(label = contentDescription) {
-                    if (currentEnabled) {
-                        currentOnClick()
-                        true
-                    } else false
-                }
             }
             .graphicsLayer {
                 translationX = dragXAnim.value
@@ -886,29 +880,27 @@ fun LiquidCircleButton(
                 scaleY = scaleAnim.value
                 alpha = if (enabled) 1f else 0.45f
             }
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = contentDescription
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                currentOnClick()
+            }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    var pointerActive = true
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     scope.launch(start = CoroutineStart.UNDISPATCHED) { scaleAnim.animateTo(1.12f, springSpec) }
                     scope.launch(start = CoroutineStart.UNDISPATCHED) { glowAnim.animateTo(1f, springSpec) }
                     try {
                         while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Final)
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                            if (change == null || !change.pressed) {
-                                val dist = change?.let { hypot(it.position.x - down.position.x, it.position.y - down.position.y) } ?: 0f
-                                if (pointerActive && currentEnabled && dist < slopPx * 1.4f && change?.isConsumed != true) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    currentOnClick()
-                                }
-                                break
-                            }
-                            if (change.isConsumed) {
-                                pointerActive = false
-                                break
-                            }
+                            if (change == null || !change.pressed) break
                             val dx = change.position.x - down.position.x
                             val dy = change.position.y - down.position.y
                             val tx = (maxDragPx * tanh((dx / (maxDragPx * 2.5f)).toDouble())).toFloat()

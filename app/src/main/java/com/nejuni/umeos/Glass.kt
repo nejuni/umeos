@@ -41,6 +41,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -279,11 +280,45 @@ fun GlassPillButton(
     enabled: Boolean = true,
     height: Dp = 40.dp
 ) {
-    val content = if (enabled) color else color.copy(alpha = 0.4f)
+    val palette = G.palette
+    val isDark = !palette.light
+    val isAccentTinted = tint == color && color != G.fg
+    val baseFill = when {
+        isAccentTinted -> palette.bg2.copy(alpha = if (isDark) 0.86f else 0.92f)
+        palette.isPureLiquid -> tint.copy(alpha = if (isDark) 0.86f else 0.92f)
+        else -> tint.copy(alpha = 0.72f)
+    }
+    val tintWash = if (isAccentTinted) tint.copy(alpha = if (enabled) 0.18f else 0.06f) else Color.Transparent
+    val borderBrush = Brush.verticalGradient(
+        if (isAccentTinted) {
+            listOf(
+                tint.copy(alpha = if (enabled) 0.65f else 0.24f),
+                tint.copy(alpha = if (enabled) 0.28f else 0.12f)
+            )
+        } else {
+            listOf(
+                palette.sheen.copy(alpha = if (isDark) 0.28f else 0.75f),
+                palette.fg.copy(alpha = 0.14f)
+            )
+        }
+    )
+    val content = if (!enabled) {
+        palette.fg4.copy(alpha = 0.65f)
+    } else if (isAccentTinted && isDark) {
+        lerp(color, Color.White, 0.26f)
+    } else if (isAccentTinted) {
+        lerp(color, Color.Black, 0.10f)
+    } else {
+        color
+    }
     Row(
         modifier.height(height)
             .liquidPressScale(enabled = enabled)
-            .glass(Glass.pill, tint = tint, strength = 0.85f)
+            .clip(Glass.pill)
+            .background(baseFill)
+            .background(tintWash)
+            .background(Brush.verticalGradient(listOf(palette.sheen.copy(alpha = if (isDark) 0.08f else 0.30f), Color.Transparent)))
+            .border(0.9.dp, borderBrush, Glass.pill)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = if (icon != null) 14.dp else 20.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -293,7 +328,7 @@ fun GlassPillButton(
             Icon(icon, null, tint = content, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
         }
-        Text(text, color = content, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(text, color = content, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

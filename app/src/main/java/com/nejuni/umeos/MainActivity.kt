@@ -1084,12 +1084,11 @@ private fun MemosApp(
                     handleUnauthenticated(friendlyMessage(e))
                 } else {
                     memos = mergeMemos(emptyList(), pending, cached, includeCleanCached = true, archiveState = archiveState)
-                    error = if (pending.isNotEmpty() || cached.isNotEmpty()) {
-                        "Server unavailable. Cached & device notes are shown here. Tap Refresh to sync."
-                    } else friendlyMessage(e)
+                    val offlineErr = isServerOfflineFailure(e)
+                    error = if (offlineErr) "" else friendlyMessage(e)
                     user = User(username = "Offline")
                     offlineMode = true
-                    if (isServerOfflineFailure(e)) settings.setDeferNetworkUntilRefresh(true)
+                    if (offlineErr) settings.setDeferNetworkUntilRefresh(true)
                 }
             } finally {
                 busy = false
@@ -1108,11 +1107,13 @@ private fun MemosApp(
         busy = true
         runCatching { loadRemoteState(api, u) }
             .onFailure {
-                error = friendlyMessage(it)
                 if (isServerOfflineFailure(it)) {
                     offlineMode = true
+                    error = ""
                     settings.setDeferNetworkUntilRefresh(true)
                     memos = mergeMemos(emptyList(), offlineStore.all(), cachedStore.all(), includeCleanCached = true, archiveState = archiveState)
+                } else {
+                    error = friendlyMessage(it)
                 }
             }
         busy = false
@@ -1174,11 +1175,13 @@ private fun MemosApp(
             } catch (e: Exception) {
                 if (searchQuery.trim() == query) {
                     onlineSearchResults = null
-                    onlineSearchError = "Online search unavailable; showing local & cached matches. ${friendlyMessage(e)}".trim()
                     if (isServerOfflineFailure(e)) {
                         offlineMode = true
+                        onlineSearchError = ""
                         memos = mergeMemos(emptyList(), offlineStore.all(), cachedStore.all(), includeCleanCached = true, archiveState = archiveState)
                         settings.setDeferNetworkUntilRefresh(true)
+                    } else {
+                        onlineSearchError = "Online search unavailable; showing local & cached matches. ${friendlyMessage(e)}".trim()
                     }
                 }
             } finally {
@@ -1763,9 +1766,7 @@ private fun MemosApp(
                                         archiveState = archiveState
                                     )
                                     refreshCacheStats()
-                                    error = if (offlineMode) {
-                                        "Saved locally. Tap Refresh when the server is online to sync notes up to 9 KiB. (${friendlyMessage(saveFailure)})"
-                                    } else {
+                                    error = if (offlineMode) "" else {
                                         "The server rejected the save; the note is retained locally. Tap Refresh to retry. (${friendlyMessage(saveFailure)})"
                                     }
                                 } else if (savedRemote != null) {
@@ -1966,8 +1967,10 @@ private fun MemosApp(
                                 if (offlineMode) {
                                     settings.setDeferNetworkUntilRefresh(true)
                                     memos = mergeMemos(emptyList(), offlineStore.all(), cachedStore.all(), includeCleanCached = true, archiveState = archiveState)
+                                    error = ""
+                                } else {
+                                    throw e
                                 }
-                                throw e
                             }
                         }
                     },
@@ -2361,7 +2364,7 @@ private fun MemoListScreen(
                             if (activeViewTitle.isNotBlank()) add(activeViewTitle)
                         }.joinToString(" · ")
                         Text(
-                            if (scopeLabel.isBlank()) "umeos" else "umeos · $scopeLabel",
+                            if (scopeLabel.isBlank()) "umeos" else scopeLabel,
                             fontSize = 32.sp,
                             lineHeight = 36.sp,
                             fontWeight = FontWeight.Bold,
@@ -2454,7 +2457,7 @@ private fun MemoListScreen(
                 if (onlineSearchBusy) Text("Searching server…", color = G.gray, modifier = Modifier.padding(top = 6.dp))
                 if (onlineSearchError.isNotBlank()) Text(onlineSearchError, color = G.yellow, modifier = Modifier.padding(top = 6.dp))
                 if (offlineMode) Text("Offline", color = G.yellow, modifier = Modifier.padding(top = 8.dp))
-                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+                if (error.isNotBlank() && !offlineMode) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = G.yellow, trackColor = G.fg.copy(alpha = 0.12f))
                 Spacer(Modifier.height(10.dp))
                 LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(0.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
