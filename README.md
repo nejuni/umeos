@@ -14,6 +14,19 @@ umeos is a lightweight note-taking app for Android built around [Memos](https://
 
 The design is glass-style, with a dark OLED theme by default, a light theme, and 19 more color palettes.
 
+## Screenshots
+
+<p align="center">
+  <img src="screenshots/notes.jpg" width="30%" alt="Notes list">
+  <img src="screenshots/editor.jpg" width="30%" alt="Editor">
+  <img src="screenshots/sidebar.jpg" width="30%" alt="Sidebar">
+</p>
+<p align="center">
+  <img src="screenshots/themes.jpg" width="30%" alt="Themes">
+  <img src="screenshots/appearance.jpg" width="30%" alt="Appearance settings">
+  <img src="screenshots/settings.jpg" width="30%" alt="Settings">
+</p>
+
 ## Features
 
 - Markdown editor with live preview, toolbar, code highlighting, tables, math and checklists
