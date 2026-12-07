@@ -25,25 +25,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Toc
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material.icons.filled.ChatBubbleOutline
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Unarchive
-import androidx.compose.material.icons.filled.VerticalAlignBottom
-import androidx.compose.material.icons.filled.VerticalAlignTop
-import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Toc
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
+import androidx.compose.material.icons.rounded.VerticalAlignTop
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -2218,12 +2218,13 @@ private fun MemoListScreen(
     var memoMenuTarget by remember { mutableStateOf<Memo?>(null) }
     var shareTarget by remember { mutableStateOf<Memo?>(null) }
     var filterDialogOpen by remember { mutableStateOf(false) }
-    var openDrawerSettings by remember { mutableStateOf(false) }
-
+    var settingsSheetOpen by remember { mutableStateOf(false) }
+    var settingsInitialSection by remember { mutableStateOf<String?>(null) }
     var searchOpen by remember { mutableStateOf(searchQuery.isNotBlank()) }
     var selectedDate by remember { mutableStateOf<LocalDate?>(null) }
     var displayedMonth by remember { mutableStateOf(YearMonth.now()) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val listState = rememberLazyListState()
     val searchFocusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -2332,17 +2333,20 @@ private fun MemoListScreen(
                         onStartLinkSso = onStartLinkSso,
                         onSignOut = onSignOut,
                         drawerClosed = drawerState.isClosed,
-                        forceSettingsOpen = openDrawerSettings,
-                        onConsumedForceSettings = { openDrawerSettings = false }
+                        onOpenSettingsSheet = {
+                            searchScope.launch { drawerState.close() }
+                            settingsInitialSection = null
+                            settingsSheetOpen = true
+                        }
                     )
                 }
             }
         }
     ) {
-        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
-            Column(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -2358,20 +2362,51 @@ private fun MemoListScreen(
                         }.joinToString(" · ")
                         Text(
                             if (scopeLabel.isBlank()) "umeos" else "umeos · $scopeLabel",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = G.yellow,
+                            fontSize = 32.sp,
+                            lineHeight = 36.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.5).sp,
+                            color = G.palette.titleColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(user.displayName.ifBlank { user.username }, color = G.fg4)
+                            Text(user.displayName.ifBlank { user.username }, color = G.fg4, fontSize = 13.sp)
                             if (!localMode && !offlineMode && sseEnabled) {
                                 Box(Modifier.size(7.dp).clip(CircleShape).background(if (sseConnected) G.green else G.gray))
                             }
                         }
                     }
-                    if (localMode || offlineMode) {
-                        TextButton(onClick = onReturnToSignIn) { Text("Sign in", color = G.yellow) }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (localMode || offlineMode) {
+                            GlassPillButton("Sign in", onReturnToSignIn, color = G.yellow, height = 36.dp)
+                        } else {
+                            LiquidCircleButton(
+                                icon = Icons.Rounded.Notifications,
+                                contentDescription = "Notifications & settings",
+                                onClick = {
+                                    settingsInitialSection = if (unreadNotificationCount > 0) "notifs" else null
+                                    settingsSheetOpen = true
+                                },
+                                badgeCount = unreadNotificationCount,
+                                badgeAnchorBg = G.bg0H
+                            )
+                        }
+                        LiquidCircleButton(
+                            icon = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh",
+                            onClick = onRefresh,
+                            enabled = !busy,
+                            iconTint = if (busy) G.gray else G.fg
+                        )
+                        LiquidCircleButton(
+                            icon = Icons.Rounded.CalendarMonth,
+                            contentDescription = "Calendar, spaces & tags",
+                            onClick = { searchScope.launch { drawerState.open() } }
+                        )
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -2402,7 +2437,7 @@ private fun MemoListScreen(
                         shape = Glass.pill,
                         colors = glassFieldColors(),
                         placeholder = { Text("Search notes or #tag") },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         trailingIcon = {
                             IconButton(onClick = {
                                 onSearchQuery("")
@@ -2410,7 +2445,7 @@ private fun MemoListScreen(
                                 keyboard?.hide()
                                 focusManager.clearFocus()
                             }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Close search")
+                                Icon(Icons.Rounded.Close, contentDescription = "Close search")
                             }
                         }
                     )
@@ -2422,7 +2457,7 @@ private fun MemoListScreen(
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = G.yellow, trackColor = G.fg.copy(alpha = 0.12f))
                 Spacer(Modifier.height(10.dp))
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(0.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
+                LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(0.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
                     items(filteredMemos, key = { if (it.offlineOnly) "offline:${it.offlineId ?: it.name}" else "server:${it.name}" }) { memo ->
                         val currentMemo by rememberUpdatedState(memo)
                         val currentTogglePin by rememberUpdatedState(onTogglePin)
@@ -2442,9 +2477,9 @@ private fun MemoListScreen(
                             backgroundContent = {
                                 when (dismissState.dismissDirection) {
                                     SwipeToDismissBoxValue.EndToStart ->
-                                        SwipeActionPill(dismissState, G.red, Icons.Filled.Delete, "Delete", alignEnd = true)
+                                        SwipeActionPill(dismissState, G.red, Icons.Rounded.DeleteOutline, "Delete", alignEnd = true)
                                     SwipeToDismissBoxValue.StartToEnd ->
-                                        SwipeActionPill(dismissState, G.yellow, Icons.Filled.PushPin, if (isPinned) "Unpin" else "Pin", alignEnd = false)
+                                        SwipeActionPill(dismissState, G.yellow, Icons.Rounded.PushPin, if (isPinned) "Unpin" else "Pin", alignEnd = false)
                                     else -> Unit
                                 }
                             }
@@ -2474,46 +2509,101 @@ private fun MemoListScreen(
                     }
                 }
             }
-            Row(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
-                    .glass(Glass.pill, strength = 1.5f).padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                IconButton(enabled = !busy, onClick = onRefresh) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = if (busy) G.gray else G.fg)
-                }
-                IconButton(onClick = {
-                    searchOpen = true
-                    searchScope.launch {
-                        delay(100)
-                        runCatching { searchFocusRequester.requestFocus() }
-                        keyboard?.show()
+            LiquidBottomDock(
+                searchActive = searchOpen,
+                filterActive = activeCelFilter.isNotBlank(),
+                offlineMode = offlineMode,
+                localMode = localMode,
+                onNotes = {
+                    if (searchOpen) {
+                        onSearchQuery("")
+                        searchOpen = false
+                        keyboard?.hide()
+                        focusManager.clearFocus()
                     }
-                }) {
-                    Icon(Icons.Filled.Search, contentDescription = "Search notes", tint = G.fg)
-                }
-                if (!localMode && !offlineMode) {
-                    IconButton(onClick = { filterDialogOpen = true }) {
-                        Icon(Icons.Filled.FilterList, contentDescription = "Filter memos", tint = if (activeCelFilter.isNotBlank()) G.yellow else G.fg)
+                    if (selectedDate != null) selectedDate = null
+                    if (activeCelFilter.isNotBlank()) onApplyCelFilter("", "")
+                    searchScope.launch { listState.animateScrollToItem(0) }
+                },
+                onFilterOrExport = {
+                    if (offlineMode) onExport() else filterDialogOpen = true
+                },
+                onSearch = {
+                    if (searchOpen) {
+                        onSearchQuery("")
+                        searchOpen = false
+                        keyboard?.hide()
+                        focusManager.clearFocus()
+                    } else {
+                        searchOpen = true
+                        searchScope.launch {
+                            delay(100)
+                            runCatching { searchFocusRequester.requestFocus() }
+                            keyboard?.show()
+                        }
                     }
-                }
-                if (offlineMode) {
-                    IconButton(onClick = onExport) {
-                        Icon(Icons.Filled.FileDownload, contentDescription = "Export offline notes", tint = G.fg)
-                    }
-                }
-                IconButton(onClick = {
-                    openDrawerSettings = true
-                    searchScope.launch { drawerState.open() }
-                }) {
-                    Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = G.fg)
-                }
-                IconButton(onClick = onNew) {
-                    Icon(Icons.Filled.Add, contentDescription = "New memo", tint = G.yellow)
-                }
-            }
+                },
+                onSettings = {
+                    settingsInitialSection = null
+                    settingsSheetOpen = true
+                },
+                onNewMemo = onNew,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
+    }
+
+    if (settingsSheetOpen) {
+        SettingsSheet(
+            user = user,
+            baseUrl = baseUrl,
+            api = api,
+            media = media,
+            localMode = localMode,
+            offlineMode = offlineMode,
+            generalSetting = generalSetting,
+            editorSetting = editorSetting,
+            tagsSetting = tagsSetting,
+            tagCounts = sidebarTags,
+            spaces = spaces,
+            memoViews = memoViews,
+            unreadNotificationCount = unreadNotificationCount,
+            sseEnabled = sseEnabled,
+            sseConnected = sseConnected,
+            pollingFallback = pollingFallback,
+            autoInsertAttachmentMd = autoInsertAttachmentMd,
+            autoCacheAllNotes = autoCacheAllNotes,
+            autoSaveDrafts = autoSaveDrafts,
+            cachedNoteCount = cachedNoteCount,
+            pendingEditCount = pendingEditCount,
+            conflictCount = conflictCount,
+            cacheBytes = cacheBytes,
+            hasSavedDraft = hasSavedDraft,
+            initialExpandedSection = settingsInitialSection,
+            onClose = { settingsSheetOpen = false; settingsInitialSection = null },
+            onTheme = onTheme,
+            onUserUpdated = onUserUpdated,
+            onGeneralSettingUpdated = onGeneralSettingUpdated,
+            onEditorSettingUpdated = onEditorSettingUpdated,
+            onTagsSettingUpdated = onTagsSettingUpdated,
+            onSpacesUpdated = onSpacesUpdated,
+            onViewsUpdated = onViewsUpdated,
+            onApplyView = { view -> onApplyCelFilter(view.filter, view.title); settingsSheetOpen = false },
+            onSelectTag = { tag -> selectedDate = null; onSearchQuery("#$tag"); searchOpen = true; settingsSheetOpen = false },
+            onOpenMemoName = { name -> onOpenMemoName(name); settingsSheetOpen = false },
+            onOpenSharedToken = { tok -> onOpenSharedToken(tok); settingsSheetOpen = false },
+            onExportOffline = onExport,
+            onRefreshAll = onRefresh,
+            onToggleSse = onToggleSse,
+            onTogglePolling = onTogglePolling,
+            onToggleAutoInsertMd = onToggleAutoInsertMd,
+            onToggleAutoCacheAllNotes = onToggleAutoCacheAllNotes,
+            onToggleAutoSaveDrafts = onToggleAutoSaveDrafts,
+            onClearUnmodifiedCache = onClearUnmodifiedCache,
+            onDiscardSavedDraft = onDiscardSavedDraft,
+            onStartLinkSso = onStartLinkSso,
+            onSignOut = { pat -> settingsSheetOpen = false; onSignOut(pat) }
+        )
     }
 
     memoMenuTarget?.let { target ->
@@ -2521,24 +2611,24 @@ private fun MemoListScreen(
         GlassDialog(onDismissRequest = { memoMenuTarget = null }) {
             Text(target.snippet.ifBlank { target.content }.take(60), color = G.fg, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(8.dp))
-            SheetRow(Icons.Filled.PushPin, if (isPinned) "Unpin" else "Pin", "Toggle pin") {
+            SheetRow(Icons.Rounded.PushPin, if (isPinned) "Unpin" else "Pin", "Toggle pin") {
                 memoMenuTarget = null; onTogglePin(target)
             }
             if (!target.offlineOnly && target.name.startsWith("memos/") && !localMode && !offlineMode) {
                 SheetRow(
-                    if (target.state == "ARCHIVED") Icons.Filled.Unarchive else Icons.Filled.Archive,
+                    if (target.state == "ARCHIVED") Icons.Rounded.Unarchive else Icons.Rounded.Archive,
                     if (target.state == "ARCHIVED") "Restore from archive" else "Archive",
                     if (target.state == "ARCHIVED") "Return to normal list" else "Hide from default list"
                 ) {
                     memoMenuTarget = null; onToggleArchive(target)
                 }
                 if (target.visibility != "SPACE" && target.state != "ARCHIVED") {
-                    SheetRow(Icons.Filled.Share, "Share links", "Create or revoke share URLs") {
+                    SheetRow(Icons.Rounded.Share, "Share links", "Create or revoke share URLs") {
                         memoMenuTarget = null; shareTarget = target
                     }
                 }
             }
-            SheetRow(Icons.Filled.Delete, "Delete", "Remove this memo", tint = G.red) {
+            SheetRow(Icons.Rounded.DeleteOutline, "Delete", "Remove this memo", tint = G.red) {
                 memoMenuTarget = null; deleteTarget = target
             }
             GlassPillButton("Cancel", { memoMenuTarget = null }, color = G.fg, tint = G.bg3, modifier = Modifier.align(Alignment.End))
@@ -2636,18 +2726,11 @@ private fun CalendarTagSidebar(
     onStartLinkSso: (IdentityProvider, PendingOAuthState) -> Unit,
     onSignOut: (String?) -> Unit,
     drawerClosed: Boolean,
-    forceSettingsOpen: Boolean,
-    onConsumedForceSettings: () -> Unit
+    onOpenSettingsSheet: () -> Unit
 ) {
     var settingsOpen by remember { mutableStateOf(false) }
     var tagCloudOpen by remember { mutableStateOf(false) }
     LaunchedEffect(drawerClosed) { if (drawerClosed) settingsOpen = false }
-    LaunchedEffect(forceSettingsOpen) {
-        if (forceSettingsOpen) {
-            settingsOpen = true
-            onConsumedForceSettings()
-        }
-    }
 
     val monthName = month.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())
     Column(
@@ -2844,17 +2927,21 @@ private fun CalendarTagSidebar(
                 }
             }
             Row(
-                Modifier.padding(top = 6.dp).clip(Glass.pill)
-                    .background(G.fg.copy(alpha = 0.07f))
-                    .border(1.dp, G.fg.copy(alpha = 0.14f), Glass.pill)
-                    .clickable { settingsOpen = true }.padding(horizontal = 12.dp, vertical = 7.dp),
+                Modifier.padding(top = 6.dp)
+                    .liquidPressScale(target = 0.95f)
+                    .clip(Glass.pill)
+                    .background(G.fg.copy(alpha = 0.08f))
+                    .border(0.85.dp, G.fg.copy(alpha = 0.16f), Glass.pill)
+                    .clickable { onOpenSettingsSheet() }
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Filled.Settings, contentDescription = null, tint = G.yellow, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Settings, contentDescription = null, tint = G.yellow, modifier = Modifier.size(16.dp))
                 Text(
                     if (unreadNotificationCount > 0) "  Settings · $unreadNotificationCount" else "  Settings",
                     color = G.fg,
-                    fontSize = 13.sp
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium
                 )
             }
         }
@@ -2902,33 +2989,41 @@ private fun EditorTopBar(
         ) { Icon(icon, description, tint = G.fg, modifier = Modifier.size(21.dp)) }
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).height(52.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).height(52.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = G.fg) }
-        Box(Modifier.weight(1f).padding(start = 2.dp, end = 6.dp)) {
+        LiquidCircleButton(
+            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+            contentDescription = "Back",
+            onClick = onBack,
+            size = 40.dp,
+            iconSize = 20.dp
+        )
+        Box(Modifier.weight(1f).padding(start = 8.dp, end = 6.dp)) {
             if (busy) Text("Saving…", color = G.gray, fontSize = 12.sp, maxLines = 1)
         }
         Row(
-            Modifier.height(44.dp).glass(Glass.pill, tint = G.bg2, strength = 1f).padding(horizontal = 4.dp),
+            Modifier.height(42.dp).glass(Glass.pill, tint = G.bg2, strength = 1f).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PillIcon(Icons.Filled.Add, "Add attachment", onClick = onAdd)
-            PillIcon(Icons.Filled.VerticalAlignTop, "Go to top of note", onClick = onTop)
-            PillIcon(Icons.Filled.VerticalAlignBottom, "Go to end of note", onClick = onBottom)
-            PillIcon(Icons.AutoMirrored.Filled.Toc, "Go to heading", onClick = onHeadings)
-            PillIcon(if (editing) Icons.Filled.Visibility else Icons.Filled.Edit, if (editing) "Preview" else "Edit", onClick = onToggle)
-            PillIcon(Icons.Filled.ChatBubbleOutline, "Comments", active = commentsOpen, onClick = onComments)
+            PillIcon(Icons.Rounded.Add, "Add attachment", onClick = onAdd)
+            PillIcon(Icons.Rounded.VerticalAlignTop, "Go to top of note", onClick = onTop)
+            PillIcon(Icons.Rounded.VerticalAlignBottom, "Go to end of note", onClick = onBottom)
+            PillIcon(Icons.AutoMirrored.Rounded.Toc, "Go to heading", onClick = onHeadings)
+            PillIcon(if (editing) Icons.Rounded.Visibility else Icons.Rounded.Edit, if (editing) "Preview" else "Edit", onClick = onToggle)
+            PillIcon(Icons.Rounded.ChatBubbleOutline, "Comments", active = commentsOpen, onClick = onComments)
         }
         Spacer(Modifier.width(8.dp))
         Box(
-            Modifier.height(44.dp).glass(Glass.pill, tint = G.bg2, strength = 1f)
-                .clickable(enabled = canSave, onClick = onSave).padding(horizontal = 18.dp),
+            Modifier.height(42.dp)
+                .liquidPressScale(enabled = canSave, target = 0.94f)
+                .glass(Glass.pill, tint = G.bg2, strength = 1f)
+                .clickable(enabled = canSave, onClick = onSave)
+                .padding(horizontal = 18.dp),
             contentAlignment = Alignment.Center
         ) {
-            Text("Save", color = if (canSave) G.fg else G.fg.copy(alpha = 0.4f), fontWeight = FontWeight.Medium, fontSize = 15.sp)
+            Text("Save", color = if (canSave) G.fg else G.fg.copy(alpha = 0.4f), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
         }
-        Spacer(Modifier.width(4.dp))
     }
 }
 

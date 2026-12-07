@@ -25,23 +25,23 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Article
-import androidx.compose.material.icons.filled.AudioFile
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.FolderZip
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.TableChart
-import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material.icons.automirrored.rounded.Article
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,16 +73,16 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 internal fun attachmentKindIcon(kind: AttachmentKind): ImageVector = when (kind) {
-    AttachmentKind.IMAGE -> Icons.Filled.Image
-    AttachmentKind.VIDEO -> Icons.Filled.VideoFile
-    AttachmentKind.AUDIO -> Icons.Filled.AudioFile
-    AttachmentKind.PDF -> Icons.Filled.PictureAsPdf
-    AttachmentKind.TEXT -> Icons.Filled.Description
-    AttachmentKind.ARCHIVE -> Icons.Filled.FolderZip
-    AttachmentKind.CODE -> Icons.Filled.Code
-    AttachmentKind.SPREADSHEET -> Icons.Filled.TableChart
-    AttachmentKind.DOCUMENT -> Icons.Filled.Article
-    AttachmentKind.OTHER -> Icons.Filled.InsertDriveFile
+    AttachmentKind.IMAGE -> Icons.Rounded.Image
+    AttachmentKind.VIDEO -> Icons.Rounded.VideoFile
+    AttachmentKind.AUDIO -> Icons.Rounded.AudioFile
+    AttachmentKind.PDF -> Icons.Rounded.PictureAsPdf
+    AttachmentKind.TEXT -> Icons.Rounded.Description
+    AttachmentKind.ARCHIVE -> Icons.Rounded.FolderZip
+    AttachmentKind.CODE -> Icons.Rounded.Code
+    AttachmentKind.SPREADSHEET -> Icons.Rounded.TableChart
+    AttachmentKind.DOCUMENT -> Icons.AutoMirrored.Rounded.Article
+    AttachmentKind.OTHER -> Icons.AutoMirrored.Rounded.InsertDriveFile
 }
 
 @Composable
@@ -108,7 +108,7 @@ internal fun AttachmentThumbnailBox(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            Icon(Icons.Filled.Image, null, tint = G.yellow.copy(alpha = 0.7f), modifier = Modifier.size(24.dp))
+            Icon(Icons.Rounded.Image, null, tint = G.yellow.copy(alpha = 0.7f), modifier = Modifier.size(24.dp))
         }
         if (attachment.isMotionPhoto()) {
             Text(
@@ -169,7 +169,7 @@ internal fun AttachmentStrip(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 IconButton(onClick = { selecting = false; picked = emptySet() }, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.Close, "Cancel selection", tint = G.fg)
+                    Icon(Icons.Rounded.Close, "Cancel selection", tint = G.fg)
                 }
                 Text(
                     "${chosen.size}", color = G.fg, style = MaterialTheme.typography.labelLarge,
@@ -178,17 +178,17 @@ internal fun AttachmentStrip(
                 IconButton(
                     onClick = { picked = if (chosen.size == attachments.size) emptySet() else attachments.map { it.name }.toSet() },
                     modifier = Modifier.size(34.dp)
-                ) { Icon(Icons.Filled.SelectAll, "Select all", tint = G.fg) }
+                ) { Icon(Icons.Rounded.SelectAll, "Select all", tint = G.fg) }
                 Row(
                     Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (chosen.size == 1) {
-                        GlassPillButton("Rename", { renaming = chosen.first() }, color = G.fg, tint = G.bg3, icon = Icons.Filled.Edit, height = 32.dp)
+                        GlassPillButton("Rename", { renaming = chosen.first() }, color = G.fg, tint = G.bg3, icon = Icons.Rounded.Edit, height = 32.dp)
                     }
                     GlassPillButton(
-                        "Delete", { deleting = chosen }, color = G.red, icon = Icons.Filled.Delete,
+                        "Delete", { deleting = chosen }, color = G.red, icon = Icons.Rounded.DeleteOutline,
                         enabled = chosen.isNotEmpty(), height = 32.dp
                     )
                     if (onDownload != null) {
@@ -201,7 +201,7 @@ internal fun AttachmentStrip(
                                 onDownload(toDownload)
                             },
                             color = G.aqua,
-                            icon = Icons.Filled.FileDownload,
+                            icon = Icons.Rounded.Download,
                             enabled = chosen.isNotEmpty(),
                             height = 32.dp
                         )
@@ -222,7 +222,7 @@ internal fun AttachmentStrip(
                 if (imageAttachments.size >= 2) {
                     IconButton(onClick = { showPhotoGrid = !showPhotoGrid }, modifier = Modifier.size(28.dp)) {
                         Icon(
-                            Icons.Filled.GridView,
+                            Icons.Rounded.GridView,
                             "Toggle photo grid",
                             tint = if (showPhotoGrid) G.yellow else G.fg4,
                             modifier = Modifier.size(16.dp)
@@ -291,7 +291,7 @@ internal fun AttachmentStrip(
                     Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (selecting) {
                             Icon(
-                                Icons.Filled.CheckCircle, null,
+                                Icons.Rounded.CheckCircle, null,
                                 tint = if (isPicked) G.yellow else G.fg.copy(alpha = 0.25f),
                                 modifier = Modifier.size(20.dp)
                             )
@@ -339,20 +339,20 @@ internal fun AttachmentStrip(
                 style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 10.dp, bottom = 8.dp)
             )
             if (onInsertMarkdown != null) {
-                SheetRow(Icons.Filled.Image, "Insert link into note", "Embed ![](file/attachments/…)") {
+                SheetRow(Icons.Rounded.Image, "Insert link into note", "Embed ![](file/attachments/…)") {
                     menuFor = null
                     onInsertMarkdown(target)
                 }
             }
-            SheetRow(Icons.Filled.Edit, "Rename", "Change the file name") { menuFor = null; renaming = target }
+            SheetRow(Icons.Rounded.Edit, "Rename", "Change the file name") { menuFor = null; renaming = target }
             if (onDownload != null) {
-                SheetRow(Icons.Filled.FileDownload, "Download", "Save to Downloads/umeos", tint = G.aqua) {
+                SheetRow(Icons.Rounded.Download, "Download", "Save to Downloads/umeos", tint = G.aqua) {
                     menuFor = null
                     onDownload(listOf(target))
                 }
             }
-            SheetRow(Icons.Filled.Delete, "Delete", "Remove this attachment", tint = G.red) { menuFor = null; deleting = listOf(target) }
-            SheetRow(Icons.Filled.CheckCircle, "Select several", "Pick more to delete or download") {
+            SheetRow(Icons.Rounded.DeleteOutline, "Delete", "Remove this attachment", tint = G.red) { menuFor = null; deleting = listOf(target) }
+            SheetRow(Icons.Rounded.CheckCircle, "Select several", "Pick more to delete or download") {
                 menuFor = null; selecting = true; picked = setOf(target.name)
             }
             Spacer(Modifier.height(4.dp))

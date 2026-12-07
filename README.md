@@ -2,7 +2,7 @@
 
 umeos is a clean, lightweight Android note-taking app built for Memos. You can connect it to your own Memos server, or use it completely offline on your phone without any server at all.
 
-The interface uses warm Gruvbox color themes with translucent glass cards, a full Markdown editor, media viewers, and encrypted credential storage.
+The interface uses a Liquid Glass design with **Pure Liquid** (OLED dark) as the default theme alongside **Pure Liquid Light** and 19 additional color palettes, SF Pro typography, a floating bottom navigation dock, a full Markdown editor, media viewers, and encrypted credential storage.
 
 ---
 
@@ -169,9 +169,9 @@ Open the comments panel from the top bar of any saved server note to read replie
   - Tap a date on the **Calendar** to filter notes created on that day (the week start day follows your server setting).
   - Browse **Hierarchical Tags** (such as `work/project` grouped under `work`) or open the full **Tag Cloud**.
 
-### Settings Pane
+### Settings Sheet
 
-Inside the sidebar drawer, tap **Settings** to manage everything in one place:
+Tap **Settings** on the floating bottom dock (or inside the sidebar drawer) to open the grouped Settings sheet:
 
 - **Account:** View your username/role, upload or remove your profile avatar, edit display name, email, bio, change password, delete your account, or sign out.
 - **Usage and stats:** Check memo count, storage used vs server limits, max upload size, and link/code/task counts.
@@ -188,7 +188,7 @@ Inside the sidebar drawer, tap **Settings** to manage everything in one place:
 - **Local cache and drafts:** View cached note count, pending offline edit count, conflict count, and total cache size; toggle **Auto-cache browsed notes** (off caches only opened notes, on caches all browsed notes); toggle **Auto-save unsaved drafts**; discard any saved draft; or tap **Clear unmodified cache** to remove cached notes and media without touching pending offline edits.
 - **Live updates:** Toggle SSE real-time refresh (`/api/sse`) and 30-second polling fallback.
 - **Server info and Instance admin:** View server version, access mode, public URL, and admin contact. If signed in as an admin, open the **Instance administration** panel to view database/storage stats, configuration-managed resources, edit instance title, registration/password auth rules, week start day, access mode (`Private`/`Public`), default usage limits, SMTP email settings and test email, SSO identity providers, and manage users (create, promote/demote role, archive/restore, delete, or export any user's memos as a `.zip` archive).
-- **Appearance and layout:** Pick a Gruvbox color theme, drag and drop to reorder or hide editor toolbar buttons, and adjust glass panel opacity.
+- **Appearance and layout:** Pick a theme (**Pure Liquid** default, **Pure Liquid Light**, Gruvbox, Catppuccin, Dracula, Rose Pine, Tokyo Night, Kanagawa, and more), drag and drop to reorder or hide editor toolbar buttons, and adjust Liquid Glass intensity.
 
 ---
 

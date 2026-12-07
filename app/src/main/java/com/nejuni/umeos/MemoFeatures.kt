@@ -15,25 +15,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddReaction
-import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.CheckBox
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Unarchive
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.rounded.AddReaction
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,8 +40,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -65,10 +61,10 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun visibilityIcon(visibility: String) = when (visibility) {
-    "PUBLIC" -> Icons.Filled.Public
-    "PROTECTED" -> Icons.Filled.Shield
-    "SPACE" -> Icons.Filled.Group
-    else -> Icons.Filled.Lock
+    "PUBLIC" -> Icons.Rounded.Public
+    "PROTECTED" -> Icons.Rounded.Shield
+    "SPACE" -> Icons.Rounded.Group
+    else -> Icons.Rounded.Lock
 }
 
 /** Single memo row in the main list, with property icons, tags, thumbnails, reactions, and blur rules. */
@@ -128,7 +124,7 @@ internal fun MemoListRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(Icons.Filled.VisibilityOff, null, tint = G.yellow, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Rounded.VisibilityOff, null, tint = G.yellow, modifier = Modifier.size(14.dp))
                         Text("Tap to reveal", color = G.yellow, fontSize = 11.sp)
                     }
                 }
@@ -184,23 +180,23 @@ internal fun MemoListRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (isPinned) Icon(Icons.Filled.PushPin, "Pinned", tint = G.yellow, modifier = Modifier.size(13.dp))
+                if (isPinned) Icon(Icons.Rounded.PushPin, "Pinned", tint = G.yellow, modifier = Modifier.size(13.dp))
                 Icon(visibilityIcon(memo.visibility), null, tint = G.gray, modifier = Modifier.size(12.dp))
                 Text(status, style = MaterialTheme.typography.labelSmall, color = statusColor, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
 
                 memo.property?.let { prop ->
-                    if (prop.hasLink) Icon(Icons.Filled.Link, "Has link", tint = G.blue, modifier = Modifier.size(13.dp))
-                    if (prop.hasCode) Icon(Icons.Filled.Code, "Has code", tint = G.orange, modifier = Modifier.size(13.dp))
+                    if (prop.hasLink) Icon(Icons.Rounded.Link, "Has link", tint = G.blue, modifier = Modifier.size(13.dp))
+                    if (prop.hasCode) Icon(Icons.Rounded.Code, "Has code", tint = G.orange, modifier = Modifier.size(13.dp))
                     if (prop.hasTaskList) Icon(
-                        Icons.Filled.CheckBox,
+                        Icons.Rounded.CheckBox,
                         "Tasks",
                         tint = if (prop.hasIncompleteTasks) G.yellow else G.green,
                         modifier = Modifier.size(13.dp)
                     )
-                    if (prop.hasInlineImage) Icon(Icons.Filled.Image, "Has inline image", tint = G.aqua, modifier = Modifier.size(13.dp))
+                    if (prop.hasInlineImage) Icon(Icons.Rounded.Image, "Has inline image", tint = G.aqua, modifier = Modifier.size(13.dp))
                 }
-                if (memo.attachments.isNotEmpty()) Icon(Icons.Filled.AttachFile, "Attachments", tint = G.gray, modifier = Modifier.size(13.dp))
-                if (memo.location != null) Icon(Icons.Filled.LocationOn, "Location", tint = G.green, modifier = Modifier.size(13.dp))
+                if (memo.attachments.isNotEmpty()) Icon(Icons.Rounded.AttachFile, "Attachments", tint = G.gray, modifier = Modifier.size(13.dp))
+                if (memo.location != null) Icon(Icons.Rounded.LocationOn, "Location", tint = G.green, modifier = Modifier.size(13.dp))
                 if (memo.commentCount > 0) Text("💬 ${memo.commentCount}", color = G.fg4, fontSize = 11.sp)
                 if (memo.reactions.isNotEmpty()) {
                     val topEmoji = memo.reactions.first().reactionType
@@ -208,7 +204,7 @@ internal fun MemoListRow(
                 }
             }
         }
-        HorizontalDivider(color = if (swiping) Color.Transparent else G.fg.copy(alpha = 0.10f))
+        HorizontalDivider(color = if (swiping) Color.Transparent else G.palette.dividerInk, thickness = 0.5.dp)
     }
 }
 
@@ -269,41 +265,41 @@ internal fun EditorMetaStrip(
                     ?: space?.removePrefix("spaces/")
                     ?: "Personal"
                 MetaChip(
-                    icon = Icons.Filled.Group,
+                    icon = Icons.Rounded.Group,
                     label = spaceLabel,
                     active = !space.isNullOrBlank(),
                     onClick = onPickSpace
                 )
             }
             MetaChip(
-                icon = Icons.Filled.PushPin,
+                icon = Icons.Rounded.PushPin,
                 label = if (pinned) "Pinned" else "Pin",
                 active = pinned,
                 onClick = onTogglePin
             )
             MetaChip(
-                icon = Icons.Filled.LocationOn,
+                icon = Icons.Rounded.LocationOn,
                 label = location?.placeholder?.ifBlank { "%.2f, %.2f".format(location.latitude, location.longitude) } ?: "Location",
                 active = location != null,
                 onClick = onEditLocation
             )
             if (isRemoteMemo) {
                 MetaChip(
-                    icon = Icons.Filled.Link,
+                    icon = Icons.Rounded.Link,
                     label = "Links",
                     active = false,
                     onClick = onOpenRelations
                 )
                 if (visibility != "SPACE" && state != "ARCHIVED") {
                     MetaChip(
-                        icon = Icons.Filled.Share,
+                        icon = Icons.Rounded.Share,
                         label = "Share",
                         active = false,
                         onClick = onOpenShare
                     )
                 }
                 MetaChip(
-                    icon = if (state == "ARCHIVED") Icons.Filled.Unarchive else Icons.Filled.Archive,
+                    icon = if (state == "ARCHIVED") Icons.Rounded.Unarchive else Icons.Rounded.Archive,
                     label = if (state == "ARCHIVED") "Restore" else "Archive",
                     active = state == "ARCHIVED",
                     onClick = onToggleArchive
@@ -379,7 +375,7 @@ internal fun ReactionsStrip(
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Filled.AddReaction, "Add reaction", tint = G.fg4, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.AddReaction, "Add reaction", tint = G.fg4, modifier = Modifier.size(16.dp))
             }
         }
     }
@@ -762,7 +758,7 @@ internal fun MemoSharesDialog(
                                 busy = false
                             }
                         }) {
-                            Icon(Icons.Filled.Delete, "Revoke", tint = G.red)
+                            Icon(Icons.Rounded.DeleteOutline, "Revoke", tint = G.red)
                         }
                     }
                 }
@@ -876,10 +872,9 @@ internal fun FilterBuilderDialog(
             if (canSaveView && onSaveAsView != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Save as view", color = G.fg4, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    Switch(
+                    LiquidSwitch(
                         checked = savingView,
-                        onCheckedChange = { savingView = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow)
+                        onCheckedChange = { savingView = it }
                     )
                 }
                 if (savingView) {

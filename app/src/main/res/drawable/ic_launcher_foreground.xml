@@ -1,78 +1,58 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Rear frosted glass sheet layer -->
     <path
-        android:fillColor="#d3869b"
-        android:strokeColor="#1d2021"
-        android:strokeWidth="1.2"
-        android:pathData="M43.5,40a10.5,10.5 0 1,0 21,0a10.5,10.5 0 1,0 -21,0z" />
+        android:fillColor="#48FFFFFF"
+        android:strokeColor="#70FFFFFF"
+        android:strokeWidth="1.0"
+        android:pathData="M36,28 h36 a8,8 0 0,1 8,8 v34 a8,8 0 0,1 -8,8 h-36 a8,8 0 0,1 -8,-8 v-34 a8,8 0 0,1 8,-8 z" />
+
+    <!-- Main Pure Liquid crisp note card inside adaptive safe zone -->
     <path
-        android:fillColor="#d3869b"
-        android:strokeColor="#1d2021"
-        android:strokeWidth="1.2"
-        android:pathData="M56.81,49.67a10.5,10.5 0 1,0 21,0a10.5,10.5 0 1,0 -21,0z" />
-    <path
-        android:fillColor="#d3869b"
-        android:strokeColor="#1d2021"
-        android:strokeWidth="1.2"
-        android:pathData="M51.73,65.33a10.5,10.5 0 1,0 21,0a10.5,10.5 0 1,0 -21,0z" />
-    <path
-        android:fillColor="#d3869b"
-        android:strokeColor="#1d2021"
-        android:strokeWidth="1.2"
-        android:pathData="M35.27,65.33a10.5,10.5 0 1,0 21,0a10.5,10.5 0 1,0 -21,0z" />
-    <path
-        android:fillColor="#d3869b"
-        android:strokeColor="#1d2021"
-        android:strokeWidth="1.2"
-        android:pathData="M30.19,49.67a10.5,10.5 0 1,0 21,0a10.5,10.5 0 1,0 -21,0z" />
-    <path
-        android:fillColor="#b16286"
-        android:pathData="M45.5,54a8.5,8.5 0 1,0 17,0a8.5,8.5 0 1,0 -17,0z" />
-    <path
-        android:strokeColor="#fabd2f"
+        android:strokeColor="#CCFFFFFF"
         android:strokeWidth="1.1"
+        android:pathData="M34,34 h36 a8,8 0 0,1 8,8 v30 a8,8 0 0,1 -8,8 h-36 a8,8 0 0,1 -8,-8 v-30 a8,8 0 0,1 8,-8 z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="52"
+                android:startY="34"
+                android:endX="52"
+                android:endY="80"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FFFFFFFF" />
+                <item android:offset="1.0" android:color="#FFE8F2FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Liquid green status dot + note lines -->
+    <path
+        android:fillColor="#FF30D158"
+        android:pathData="M35.5,45.5 m-3.2,0 a3.2,3.2 0 1,0 6.4,0 a3.2,3.2 0 1,0 -6.4,0" />
+
+    <path
+        android:strokeColor="#FF0A84FF"
+        android:strokeWidth="3.2"
         android:strokeLineCap="round"
-        android:pathData="M54,54L60.17,45.51" />
+        android:pathData="M43.5,45.5 L68.5,45.5" />
+
     <path
-        android:strokeColor="#fabd2f"
-        android:strokeWidth="1.1"
+        android:strokeColor="#FF1D3557"
+        android:strokeAlpha="0.32"
+        android:strokeWidth="3.0"
         android:strokeLineCap="round"
-        android:pathData="M54,54L63.99,57.24" />
+        android:pathData="M34.0,55.5 L68.5,55.5" />
+
     <path
-        android:strokeColor="#fabd2f"
-        android:strokeWidth="1.1"
+        android:strokeColor="#FF1D3557"
+        android:strokeAlpha="0.22"
+        android:strokeWidth="3.0"
         android:strokeLineCap="round"
-        android:pathData="M54,54L54,64.5" />
-    <path
-        android:strokeColor="#fabd2f"
-        android:strokeWidth="1.1"
-        android:strokeLineCap="round"
-        android:pathData="M54,54L44.01,57.24" />
-    <path
-        android:strokeColor="#fabd2f"
-        android:strokeWidth="1.1"
-        android:strokeLineCap="round"
-        android:pathData="M54,54L47.83,45.51" />
-    <path
-        android:fillColor="#fe8019"
-        android:pathData="M58.27,45.51a1.9,1.9 0 1,0 3.8,0a1.9,1.9 0 1,0 -3.8,0z" />
-    <path
-        android:fillColor="#fe8019"
-        android:pathData="M62.09,57.24a1.9,1.9 0 1,0 3.8,0a1.9,1.9 0 1,0 -3.8,0z" />
-    <path
-        android:fillColor="#fe8019"
-        android:pathData="M52.1,64.5a1.9,1.9 0 1,0 3.8,0a1.9,1.9 0 1,0 -3.8,0z" />
-    <path
-        android:fillColor="#fe8019"
-        android:pathData="M42.11,57.24a1.9,1.9 0 1,0 3.8,0a1.9,1.9 0 1,0 -3.8,0z" />
-    <path
-        android:fillColor="#fe8019"
-        android:pathData="M45.93,45.51a1.9,1.9 0 1,0 3.8,0a1.9,1.9 0 1,0 -3.8,0z" />
-    <path
-        android:fillColor="#fabd2f"
-        android:pathData="M50.6,54a3.4,3.4 0 1,0 6.8,0a3.4,3.4 0 1,0 -6.8,0z" />
+        android:pathData="M34.0,64.5 L57.0,64.5" />
 </vector>

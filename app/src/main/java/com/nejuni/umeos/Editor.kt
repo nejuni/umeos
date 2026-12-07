@@ -19,19 +19,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckBox
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
-import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
-import androidx.compose.material.icons.filled.FormatBold
-import androidx.compose.material.icons.filled.FormatItalic
-import androidx.compose.material.icons.filled.FormatListNumbered
-import androidx.compose.material.icons.filled.FormatQuote
-import androidx.compose.material.icons.filled.HorizontalRule
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.StrikethroughS
-import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.automirrored.rounded.FormatIndentDecrease
+import androidx.compose.material.icons.automirrored.rounded.FormatIndentIncrease
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.FormatBold
+import androidx.compose.material.icons.rounded.FormatItalic
+import androidx.compose.material.icons.rounded.FormatListNumbered
+import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.HorizontalRule
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.StrikethroughS
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -160,20 +159,20 @@ internal val tools = listOf(
     Tool("anchor", "U", null, "Link to heading (caret in label)") { Fmt.anchorLink(it) },
     Tool("codeblock", null, null, "Code block", R.drawable.ic_code_slash) { Fmt.codeBlock(it) },
     Tool("heading", null, null, "Heading (tap again for ##, ###...)", R.drawable.ic_heading_h) { Fmt.heading(it) },
-    Tool("inlinecode", null, Icons.Filled.Code, "Inline code") { Fmt.wrap(it, "`") },
+    Tool("inlinecode", null, Icons.Rounded.Code, "Inline code") { Fmt.wrap(it, "`") },
     Tool("todo", null, null, "To-do", R.drawable.ic_check_square) { Fmt.todo(it) },
-    Tool("divider", null, Icons.Filled.HorizontalRule, "Divider") { Fmt.rule(it) },
-    Tool("quote", null, Icons.Filled.FormatQuote, "Quote") { Fmt.quote(it) },
-    Tool("numbered", null, Icons.Filled.FormatListNumbered, "Numbered list") { Fmt.numbered(it) },
+    Tool("divider", null, Icons.Rounded.HorizontalRule, "Divider") { Fmt.rule(it) },
+    Tool("quote", null, Icons.Rounded.FormatQuote, "Quote") { Fmt.quote(it) },
+    Tool("numbered", null, Icons.Rounded.FormatListNumbered, "Numbered list") { Fmt.numbered(it) },
     Tool("bullet", "-", null, "Bullet list") { Fmt.bullet(it) },
-    Tool("bold", null, Icons.Filled.FormatBold, "Bold") { Fmt.wrap(it, "**") },
-    Tool("italic", null, Icons.Filled.FormatItalic, "Italic") { Fmt.wrap(it, "*") },
-    Tool("strike", null, Icons.Filled.StrikethroughS, "Strikethrough") { Fmt.wrap(it, "~~") },
-    Tool("link", null, Icons.Filled.Link, "Link") { Fmt.link(it) },
-    Tool("image", null, Icons.Filled.Image, "Image") { Fmt.link(it, image = true) },
-    Tool("table", null, Icons.Filled.TableChart, "Table") { Fmt.table(it) },
-    Tool("indent", null, Icons.AutoMirrored.Filled.FormatIndentIncrease, "Indent") { Fmt.indent(it) },
-    Tool("outdent", null, Icons.AutoMirrored.Filled.FormatIndentDecrease, "Outdent") { Fmt.outdent(it) }
+    Tool("bold", null, Icons.Rounded.FormatBold, "Bold") { Fmt.wrap(it, "**") },
+    Tool("italic", null, Icons.Rounded.FormatItalic, "Italic") { Fmt.wrap(it, "*") },
+    Tool("strike", null, Icons.Rounded.StrikethroughS, "Strikethrough") { Fmt.wrap(it, "~~") },
+    Tool("link", null, Icons.Rounded.Link, "Link") { Fmt.link(it) },
+    Tool("image", null, Icons.Rounded.Image, "Image") { Fmt.link(it, image = true) },
+    Tool("table", null, Icons.Rounded.TableChart, "Table") { Fmt.table(it) },
+    Tool("indent", null, Icons.AutoMirrored.Rounded.FormatIndentIncrease, "Indent") { Fmt.indent(it) },
+    Tool("outdent", null, Icons.AutoMirrored.Rounded.FormatIndentDecrease, "Outdent") { Fmt.outdent(it) }
 )
 
 /** Tools in the user's saved order; anything not listed (for example a newly added tool) is appended. */

@@ -1,4 +1,4 @@
 <resources>
-    <color name="gruv_bg">#282828</color>
-    <color name="gruv_bg0h">#1d2021</color>
+    <color name="gruv_bg">#000000</color>
+    <color name="gruv_bg0h">#000000</color>
 </resources>

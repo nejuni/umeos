@@ -40,25 +40,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.BrokenImage
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.Forward10
-import androidx.compose.material.icons.filled.MotionPhotosOn
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay10
-import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.BrokenImage
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.MotionPhotosOn
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -314,7 +312,7 @@ fun MediaViewer(
                         .padding(horizontal = 2.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onClose, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.Close, "Close", tint = G.fg) }
+                    IconButton(onClick = onClose, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.Close, "Close", tint = G.fg) }
                     Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                         Text(item.filename, color = G.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                         Text(
@@ -323,14 +321,14 @@ fun MediaViewer(
                         )
                     }
                     if (items.size > 1) {
-                        IconButton(onClick = { go(-1) }, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.ChevronLeft, "Previous", tint = G.fg) }
-                        IconButton(onClick = { go(1) }, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.ChevronRight, "Next", tint = G.fg) }
+                        IconButton(onClick = { go(-1) }, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.ChevronLeft, "Previous", tint = G.fg) }
+                        IconButton(onClick = { go(1) }, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.ChevronRight, "Next", tint = G.fg) }
                     }
                     IconButton(onClick = download, enabled = !saving, modifier = Modifier.size(42.dp)) {
                         if (saving) CircularProgressIndicator(color = G.yellow, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                        else Icon(Icons.Filled.FileDownload, "Download", tint = G.yellow)
+                        else Icon(Icons.Rounded.Download, "Download", tint = G.yellow)
                     }
-                    IconButton(onClick = { onExternal(item) }, modifier = Modifier.size(42.dp)) { Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open with another app", tint = G.fg) }
+                    IconButton(onClick = { onExternal(item) }, modifier = Modifier.size(42.dp)) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open with another app", tint = G.fg) }
                 }
                 transfer.value?.takeIf { it.total >= 1_048_576L || it.total <= 0L }?.let {
                     TransferBar(it, Modifier.padding(top = 8.dp))
@@ -350,7 +348,7 @@ private fun Loading() = Centered { CircularProgressIndicator(color = G.yellow, s
 
 @Composable
 private fun ErrorNote(message: String) = Centered {
-    Icon(Icons.Filled.BrokenImage, null, tint = G.gray, modifier = Modifier.size(48.dp))
+    Icon(Icons.Rounded.BrokenImage, null, tint = G.gray, modifier = Modifier.size(48.dp))
     Spacer(Modifier.height(8.dp))
     Text(message, color = G.fg4, textAlign = TextAlign.Center)
 }
@@ -368,27 +366,21 @@ private fun TransportBar(
 ) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     Column(modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp).navigationBarsPadding().clip(Glass.card).background(Color.Black.copy(alpha = 0.5f)).glass(Glass.card).padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Slider(
+        LiquidSlider(
             value = (dragging ?: position.toFloat()).coerceIn(0f, max(duration, 1).toFloat()),
             onValueChange = { dragging = it },
             onValueChangeFinished = { dragging?.let { onSeek(it.toInt()) }; dragging = null },
-            valueRange = 0f..max(duration, 1).toFloat(),
-            enabled = enabled,
-            colors = SliderDefaults.colors(
-                thumbColor = G.yellow, activeTrackColor = G.yellow,
-                inactiveTrackColor = G.fg.copy(alpha = 0.2f),
-                disabledThumbColor = G.gray, disabledActiveTrackColor = G.gray
-            )
+            valueRange = 0f..max(duration, 1).toFloat()
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(formatTime((dragging ?: position.toFloat()).toInt()), color = G.fg4, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(56.dp))
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = { onSeek((position - 10_000).coerceAtLeast(0)) }, enabled = enabled) { Icon(Icons.Filled.Replay10, "Back 10 seconds", tint = G.fg) }
+            IconButton(onClick = { onSeek((position - 10_000).coerceAtLeast(0)) }, enabled = enabled) { Icon(Icons.Rounded.Replay10, "Back 10 seconds", tint = G.fg) }
             IconButton(
                 onClick = onToggle, enabled = enabled,
                 modifier = Modifier.size(52.dp).glass(Glass.pill, tint = G.yellow, strength = 1.6f)
-            ) { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", tint = G.yellow, modifier = Modifier.size(30.dp)) }
-            IconButton(onClick = { onSeek((position + 10_000).coerceAtMost(max(duration, 1))) }, enabled = enabled) { Icon(Icons.Filled.Forward10, "Forward 10 seconds", tint = G.fg) }
+            ) { Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", tint = G.yellow, modifier = Modifier.size(30.dp)) }
+            IconButton(onClick = { onSeek((position + 10_000).coerceAtMost(max(duration, 1))) }, enabled = enabled) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds", tint = G.fg) }
             Spacer(Modifier.weight(1f))
             Text(formatTime(duration), color = G.fg4, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(56.dp), textAlign = TextAlign.End)
         }
@@ -490,7 +482,7 @@ private fun TextPane(item: Attachment, loader: MediaLoader) {
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("${item.kind().name} · ${formatAttachmentSize(item.size)}", color = G.yellow, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                GlassPillButton("Copy", { clip.setText(AnnotatedString(text.orEmpty())) }, color = G.yellow, icon = Icons.Outlined.ContentCopy, height = 34.dp)
+                GlassPillButton("Copy", { clip.setText(AnnotatedString(text.orEmpty())) }, color = G.yellow, icon = Icons.Rounded.ContentCopy, height = 34.dp)
             }
             Spacer(Modifier.height(10.dp))
             Box(Modifier.weight(1f).verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())) {
@@ -649,7 +641,7 @@ private fun ImagePane(item: Attachment, loader: MediaLoader) {
                 motionError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 GlassPillButton(
                     text = if (showMotion) "Show Photo" else "Play Live Motion",
-                    icon = Icons.Filled.MotionPhotosOn,
+                    icon = Icons.Rounded.MotionPhotosOn,
                     color = G.yellow,
                     onClick = { showMotion = !showMotion }
                 )
@@ -796,7 +788,7 @@ private fun AudioPane(item: Attachment, loader: MediaLoader) {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(Modifier.size(96.dp).glass(Glass.pill, tint = G.yellow, strength = 1.4f), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.MusicNote, null, tint = G.yellow, modifier = Modifier.size(48.dp))
+                Icon(Icons.Rounded.MusicNote, null, tint = G.yellow, modifier = Modifier.size(48.dp))
             }
             Spacer(Modifier.height(16.dp))
             Text(item.filename, color = G.fg, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)

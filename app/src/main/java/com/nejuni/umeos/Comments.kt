@@ -12,8 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -111,7 +111,7 @@ internal fun CommentsPanel(ui: CommentsUi, modifier: Modifier = Modifier) {
                     enabled = canSend,
                     onClick = { ui.onAdd(text.trim()) { text = "" } }
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, "Send comment", tint = if (canSend) G.yellow else G.fg.copy(alpha = 0.4f))
+                    Icon(Icons.AutoMirrored.Rounded.Send, "Send comment", tint = if (canSend) G.yellow else G.fg.copy(alpha = 0.4f))
                 }
             }
         }
@@ -142,7 +142,7 @@ private fun CommentRow(comment: Memo, onRequestDelete: (Memo) -> Unit) {
         enableDismissFromStartToEnd = false,
         modifier = Modifier.padding(vertical = 4.dp),
         backgroundContent = {
-            if (swiping) SwipeActionPill(state, G.red, Icons.Filled.Delete, "Delete", alignEnd = true, shape = Glass.small)
+            if (swiping) SwipeActionPill(state, G.red, Icons.Rounded.DeleteOutline, "Delete", alignEnd = true, shape = Glass.small)
         }
     ) {
         Column(

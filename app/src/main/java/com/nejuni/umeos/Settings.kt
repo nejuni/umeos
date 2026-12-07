@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,44 +21,47 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.Bookmarks
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DataUsage
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Label
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.Webhook
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DataUsage
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Label
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Webhook
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -105,41 +111,176 @@ object UiPrefs {
     }
 }
 
+/**
+ * Full iOS 26/27 Liquid Glass grouped Settings slide-up sheet overlay matching Screenshots #1 and #2.
+ * Automatically inherits [G.palette] across Pure Liquid and all 19 other themes.
+ */
 @Composable
-private fun SettingsPill(
-    icon: ImageVector? = null,
-    title: String,
-    subtitle: String = "",
-    expanded: Boolean? = null,
-    onClick: () -> Unit
+internal fun SettingsSheet(
+    user: User?,
+    baseUrl: String,
+    api: MemosApi?,
+    media: MediaLoader?,
+    localMode: Boolean,
+    offlineMode: Boolean,
+    generalSetting: GeneralUserSetting,
+    editorSetting: EditorUserSetting,
+    tagsSetting: TagsSetting,
+    tagCounts: Map<String, Int>,
+    spaces: List<Space>,
+    memoViews: List<MemoView>,
+    unreadNotificationCount: Int,
+    sseEnabled: Boolean,
+    sseConnected: Boolean,
+    pollingFallback: Boolean,
+    autoInsertAttachmentMd: Boolean,
+    autoCacheAllNotes: Boolean,
+    autoSaveDrafts: Boolean,
+    cachedNoteCount: Int,
+    pendingEditCount: Int,
+    conflictCount: Int,
+    cacheBytes: Long,
+    hasSavedDraft: Boolean,
+    initialExpandedSection: String? = null,
+    onClose: () -> Unit,
+    onTheme: (Palette) -> Unit,
+    onUserUpdated: (User) -> Unit,
+    onGeneralSettingUpdated: (GeneralUserSetting) -> Unit,
+    onEditorSettingUpdated: (EditorUserSetting) -> Unit,
+    onTagsSettingUpdated: (TagsSetting) -> Unit,
+    onSpacesUpdated: (List<Space>) -> Unit,
+    onViewsUpdated: (List<MemoView>) -> Unit,
+    onApplyView: (MemoView) -> Unit,
+    onSelectTag: (String) -> Unit,
+    onOpenMemoName: (String) -> Unit,
+    onOpenSharedToken: (String) -> Unit,
+    onExportOffline: () -> Unit,
+    onRefreshAll: () -> Unit,
+    onToggleSse: (Boolean) -> Unit,
+    onTogglePolling: (Boolean) -> Unit,
+    onToggleAutoInsertMd: (Boolean) -> Unit,
+    onToggleAutoCacheAllNotes: (Boolean) -> Unit,
+    onToggleAutoSaveDrafts: (Boolean) -> Unit,
+    onClearUnmodifiedCache: () -> Unit,
+    onDiscardSavedDraft: () -> Unit,
+    onStartLinkSso: (IdentityProvider, PendingOAuthState) -> Unit,
+    onSignOut: (revokePatName: String?) -> Unit
 ) {
-    Row(
-        Modifier.fillMaxWidth()
-            .clip(Glass.pill)
-            .background(G.fg.copy(alpha = 0.07f))
-            .border(1.dp, G.fg.copy(alpha = 0.14f), Glass.pill)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    BackHandler { onClose() }
+    val palette = G.palette
+    val canvasBg = if (palette.isPureLiquid) palette.bg0H else palette.bg0
+    val anim = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        anim.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 380f))
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.56f * anim.value))
+            .clickable(interactionSource = null, indication = null) { }
     ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, tint = G.yellow, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-        }
-        Text(title, color = G.fg, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (subtitle.isNotBlank()) {
-            Text(subtitle, color = G.gray, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(end = 6.dp))
-        }
-        if (expanded != null) {
-            Text(if (expanded) "▴" else "▾", color = G.fg4, fontSize = 12.sp)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = (1f - anim.value) * 90f
+                    alpha = anim.value
+                }
+                .background(canvasBg)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // Centered iOS sheet header + circular glass 'X' button (matching Screenshots #1 & #2)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = "Settings",
+                    color = G.fg,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+                LiquidCircleButton(
+                    icon = Icons.Rounded.Close,
+                    contentDescription = "Close settings",
+                    onClick = onClose,
+                    size = 36.dp,
+                    iconSize = 19.dp,
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SettingsContent(
+                    user = user,
+                    baseUrl = baseUrl,
+                    api = api,
+                    media = media,
+                    localMode = localMode,
+                    offlineMode = offlineMode,
+                    generalSetting = generalSetting,
+                    editorSetting = editorSetting,
+                    tagsSetting = tagsSetting,
+                    tagCounts = tagCounts,
+                    spaces = spaces,
+                    memoViews = memoViews,
+                    unreadNotificationCount = unreadNotificationCount,
+                    sseEnabled = sseEnabled,
+                    sseConnected = sseConnected,
+                    pollingFallback = pollingFallback,
+                    autoInsertAttachmentMd = autoInsertAttachmentMd,
+                    autoCacheAllNotes = autoCacheAllNotes,
+                    autoSaveDrafts = autoSaveDrafts,
+                    cachedNoteCount = cachedNoteCount,
+                    pendingEditCount = pendingEditCount,
+                    conflictCount = conflictCount,
+                    cacheBytes = cacheBytes,
+                    hasSavedDraft = hasSavedDraft,
+                    showInlineBackHeader = false,
+                    initialExpandedSection = initialExpandedSection,
+                    onBack = onClose,
+                    onTheme = onTheme,
+                    onUserUpdated = onUserUpdated,
+                    onGeneralSettingUpdated = onGeneralSettingUpdated,
+                    onEditorSettingUpdated = onEditorSettingUpdated,
+                    onTagsSettingUpdated = onTagsSettingUpdated,
+                    onSpacesUpdated = onSpacesUpdated,
+                    onViewsUpdated = onViewsUpdated,
+                    onApplyView = onApplyView,
+                    onSelectTag = onSelectTag,
+                    onOpenMemoName = onOpenMemoName,
+                    onOpenSharedToken = onOpenSharedToken,
+                    onExportOffline = onExportOffline,
+                    onRefreshAll = onRefreshAll,
+                    onToggleSse = onToggleSse,
+                    onTogglePolling = onTogglePolling,
+                    onToggleAutoInsertMd = onToggleAutoInsertMd,
+                    onToggleAutoCacheAllNotes = onToggleAutoCacheAllNotes,
+                    onToggleAutoSaveDrafts = onToggleAutoSaveDrafts,
+                    onClearUnmodifiedCache = onClearUnmodifiedCache,
+                    onDiscardSavedDraft = onDiscardSavedDraft,
+                    onStartLinkSso = onStartLinkSso,
+                    onSignOut = onSignOut
+                )
+                Spacer(Modifier.height(24.dp))
+            }
         }
     }
 }
 
 /**
- * The complete Settings pane in the sidebar: account, usage/quota, Memos preferences, tag rules,
- * PATs, linked identities, notifications/invitations, spaces, saved views, webhooks, attachments,
- * import/export/shares, live SSE/polling, server info & admin, plus theme, toolbar and glass opacity.
+ * The complete Settings UI laid out in iOS-style grouped cards, uppercase section titles,
+ * hairline separators, and physical Liquid Glass switches & sliders.
  */
 @Suppress("DEPRECATION")
 @OptIn(ExperimentalLayoutApi::class)
@@ -169,6 +310,8 @@ internal fun SettingsContent(
     conflictCount: Int = 0,
     cacheBytes: Long = 0L,
     hasSavedDraft: Boolean = false,
+    showInlineBackHeader: Boolean = true,
+    initialExpandedSection: String? = null,
     onBack: () -> Unit,
     onTheme: (Palette) -> Unit,
     onUserUpdated: (User) -> Unit,
@@ -198,7 +341,7 @@ internal fun SettingsContent(
     val scope = rememberCoroutineScope()
     val online = api != null && user != null && !localMode && !offlineMode
 
-    var openSection by remember { mutableStateOf<String?>(null) }
+    var openSection by remember(initialExpandedSection) { mutableStateOf(initialExpandedSection) }
     fun toggle(key: String) { openSection = if (openSection == key) null else key }
 
     var showTagRulesDialog by remember { mutableStateOf(false) }
@@ -231,812 +374,946 @@ internal fun SettingsContent(
         }
     }
 
-    Text(
-        "‹ Settings",
-        color = G.yellow,
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.fillMaxWidth().clip(Glass.small).clickable(onClick = onBack).padding(vertical = 6.dp)
-    )
+    if (showInlineBackHeader) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(Glass.small)
+                .clickable(onClick = onBack)
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = G.yellow, modifier = Modifier.size(18.dp))
+            Text("Settings", color = G.yellow, style = MaterialTheme.typography.titleMedium)
+        }
+    }
 
-    // 1. Account & Profile
+    // ---- Profile Card (Screenshot #2 top card) ----
     if (user != null) {
-        SettingsPill(
-            icon = Icons.Filled.AccountCircle,
-            title = "Account",
-            subtitle = user.displayName.ifBlank { user.username },
-            expanded = openSection == "account",
-            onClick = { toggle("account") }
-        )
-        if (openSection == "account") {
-            var disp by remember(user) { mutableStateOf(user.displayName) }
-            var email by remember(user) { mutableStateOf(user.email) }
-            var desc by remember(user) { mutableStateOf(user.description) }
-            var newPass by remember { mutableStateOf("") }
-            var msg by remember { mutableStateOf("") }
-            var err by remember { mutableStateOf("") }
-            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val statusText = when {
+            localMode -> "Local Only"
+            offlineMode -> "Offline"
+            else -> "Connected"
+        }
+        val statusTint = when {
+            localMode -> G.fg4
+            offlineMode -> G.orange
+            else -> G.green
+        }
+        LiquidSettingsCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { toggle("account") }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(modifier = Modifier.size(56.dp)) {
                     val avBmp = avatarBitmap
                     if (avBmp != null) {
                         Image(
                             bitmap = avBmp.asImageBitmap(),
                             contentDescription = "Avatar",
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(40.dp).clip(CircleShape)
+                            modifier = Modifier.fillMaxSize().clip(CircleShape).border(1.dp, G.fg.copy(alpha = 0.14f), CircleShape)
                         )
                     } else {
-                        Icon(Icons.Filled.AccountCircle, null, tint = G.yellow, modifier = Modifier.size(40.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(G.bg2)
+                                .border(1.dp, G.fg.copy(alpha = 0.12f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.AccountCircle, null, tint = G.yellow, modifier = Modifier.size(34.dp))
+                        }
                     }
-                    Column(Modifier.weight(1f)) {
-                        Text("@${user.username} · ${user.role} · ${user.state}", color = G.aqua, fontSize = 12.sp)
-                        if (user.createTime.isNotBlank()) Text("Joined ${user.createTime.take(10)}", color = G.gray, fontSize = 11.sp)
+                    if (online) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(G.yellow)
+                                .border(1.5.dp, G.bg1, CircleShape)
+                                .clickable { avatarPicker.launch("image/*") },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.CameraAlt, "Change avatar", tint = G.onAccent, modifier = Modifier.size(12.dp))
+                        }
                     }
                 }
-                if (online) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        GlassPillButton("Set avatar", { avatarPicker.launch("image/*") }, color = G.aqua, height = 32.dp)
-                        if (user.avatarUrl.isNotBlank()) {
-                            GlassPillButton("Clear avatar", {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = user.displayName.ifBlank { user.username },
+                            color = G.fg,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(statusTint.copy(alpha = 0.16f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(statusText, color = statusTint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Text(
+                        text = if (online) "@${user.username} · ${user.role}" else baseUrl.ifBlank { "Stored on this device" },
+                        color = G.fg4,
+                        fontSize = 12.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                LiquidSettingsChevron(rotated = openSection == "account")
+            }
+
+            if (openSection == "account") {
+                LiquidSettingsDivider()
+                var disp by remember(user) { mutableStateOf(user.displayName) }
+                var email by remember(user) { mutableStateOf(user.email) }
+                var desc by remember(user) { mutableStateOf(user.description) }
+                var newPass by remember { mutableStateOf("") }
+                var msg by remember { mutableStateOf("") }
+                var err by remember { mutableStateOf("") }
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (user.createTime.isNotBlank()) {
+                        Text("Joined ${user.createTime.take(10)}", color = G.gray, fontSize = 12.sp)
+                    }
+                    if (online) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GlassPillButton("Set avatar", { avatarPicker.launch("image/*") }, color = G.aqua, height = 34.dp)
+                            if (user.avatarUrl.isNotBlank()) {
+                                GlassPillButton("Clear avatar", {
+                                    scope.launch {
+                                        err = ""; msg = ""
+                                        runCatching {
+                                            val updated = api!!.updateUser(user.username, avatarUrl = "")
+                                            ThumbnailCache.remove("avatar_${user.username}")
+                                            avatarBitmap = null
+                                            onUserUpdated(updated)
+                                            msg = "Avatar removed."
+                                        }.onFailure { err = friendlyMessage(it) }
+                                    }
+                                }, color = G.fg4, tint = G.bg2, height = 34.dp)
+                            }
+                        }
+                        OutlinedTextField(disp, { disp = it }, label = { Text("Display name") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(desc, { desc = it }, label = { Text("Bio / description") }, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(newPass, { newPass = it }, label = { Text("New password (optional)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+                        if (err.isNotBlank()) Text(err, color = G.red, fontSize = 12.sp)
+                        if (msg.isNotBlank()) Text(msg, color = G.green, fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GlassPillButton("Save profile", {
                                 scope.launch {
                                     err = ""; msg = ""
                                     runCatching {
-                                        val updated = api!!.updateUser(user.username, avatarUrl = "")
-                                        ThumbnailCache.remove("avatar_${user.username}")
-                                        avatarBitmap = null
+                                        val updated = api!!.updateUser(
+                                            username = user.username,
+                                            displayName = disp.trim(),
+                                            email = email.trim(),
+                                            description = desc.trim(),
+                                            password = newPass.takeIf { it.isNotBlank() }
+                                        )
+                                        newPass = ""
                                         onUserUpdated(updated)
-                                        msg = "Avatar removed."
+                                        msg = "Profile saved."
                                     }.onFailure { err = friendlyMessage(it) }
                                 }
-                            }, color = G.fg4, height = 32.dp)
+                            }, color = G.yellow, height = 36.dp)
+                            GlassPillButton("Delete account", { showDeleteAccountConfirm = true }, color = G.red, height = 36.dp)
                         }
                     }
-                    OutlinedTextField(disp, { disp = it }, label = { Text("Display name") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(desc, { desc = it }, label = { Text("Bio / description") }, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(newPass, { newPass = it }, label = { Text("New password (optional)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
-                    if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
-                    if (msg.isNotBlank()) Text(msg, color = G.green, fontSize = 11.sp)
-                    GlassPillButton("Save profile", {
-                        scope.launch {
-                            err = ""; msg = ""
-                            runCatching {
-                                val updated = api!!.updateUser(
-                                    username = user.username,
-                                    displayName = disp.trim(),
-                                    email = email.trim(),
-                                    description = desc.trim(),
-                                    password = newPass.takeIf { it.isNotBlank() }
-                                )
-                                newPass = ""
-                                onUserUpdated(updated)
-                                msg = "Profile saved."
-                            }.onFailure { err = friendlyMessage(it) }
-                        }
-                    }, color = G.yellow)
-                    GlassPillButton("Delete account", { showDeleteAccountConfirm = true }, color = G.red)
-                }
-                GlassPillButton("Sign out", { onSignOut(null) }, color = G.orange)
-            }
-        }
-    }
-
-    // 2. Usage, Quota & Stats
-    if (online) {
-        SettingsPill(
-            icon = Icons.Filled.DataUsage,
-            title = "Usage & stats",
-            expanded = openSection == "usage",
-            onClick = { toggle("usage") }
-        )
-        if (openSection == "usage") {
-            var usage by remember { mutableStateOf<UserUsage?>(null) }
-            var stats by remember { mutableStateOf<UserStats?>(null) }
-            var err by remember { mutableStateOf("") }
-            LaunchedEffect(Unit) {
-                runCatching {
-                    usage = runCatching { api!!.getUserUsage(user!!.username) }.getOrNull()
-                    stats = api!!.getUserStats(user!!.username, "parent == null")
-                }.onFailure { err = friendlyMessage(it) }
-            }
-            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
-                usage?.let { u ->
-                    val memoLimitText = if (u.limits.memoCount > 0) " / ${u.limits.memoCount}" else " (unlimited)"
-                    Text("Memos: ${u.memoCount}$memoLimitText", color = G.fg, fontSize = 12.sp)
-                    val storeLimit = u.limits.storageBytes
-                    Text(
-                        "Storage: ${formatAttachmentSize(u.storageBytes)}" + if (storeLimit > 0) " / ${formatAttachmentSize(storeLimit)}" else "",
-                        color = G.fg, fontSize = 12.sp
-                    )
-                    if (storeLimit > 0) {
-                        LiquidProgress((u.storageBytes.toFloat() / storeLimit).coerceIn(0f, 1f), indeterminate = false, modifier = Modifier.fillMaxWidth())
-                    }
-                    if (u.limits.uploadBytes > 0) {
-                        Text("Max file upload: ${formatAttachmentSize(u.limits.uploadBytes)}", color = G.gray, fontSize = 11.sp)
-                    }
-                    if (u.limits.memoContentBytes > 0) {
-                        Text("Max memo size: ${formatAttachmentSize(u.limits.memoContentBytes)}", color = G.gray, fontSize = 11.sp)
-                    }
-                }
-                stats?.let { st ->
-                    Text(
-                        "Top-level memos: ${st.totalMemoCount} · Links: ${st.memoTypeStats.linkCount} · Code: ${st.memoTypeStats.codeCount} · Tasks: ${st.memoTypeStats.todoCount} (${st.memoTypeStats.undoCount} open)",
-                        color = G.fg4, fontSize = 11.sp
-                    )
+                    GlassPillButton("Sign out", { onSignOut(null) }, color = G.orange, height = 36.dp)
                 }
             }
         }
     }
 
-    // 3. Memos Preferences (UserSetting.GENERAL + local compose prefs)
-    SettingsPill(
-        icon = Icons.Filled.Tune,
-        title = "Memos preferences",
-        subtitle = generalSetting.memoVisibility,
-        expanded = openSection == "prefs",
-        onClick = { toggle("prefs") }
-    )
-    if (openSection == "prefs") {
-        var err by remember { mutableStateOf("") }
-        Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (online) {
-                Text("Default visibility", color = G.gray, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("PRIVATE", "PROTECTED", "PUBLIC").forEach { vis ->
-                        val active = generalSetting.memoVisibility == vis
-                        Box(
-                            Modifier.clip(Glass.pill)
-                                .background(if (active) G.yellow.copy(alpha = 0.2f) else G.fg.copy(alpha = 0.07f))
+    // ---- Section 1: APPEARANCE (Screenshot #2) ----
+    Column {
+        LiquidSectionTitle("Appearance")
+        LiquidSettingsCard {
+            LiquidSettingsRow(
+                icon = Icons.Rounded.Palette,
+                iconTint = G.yellow,
+                title = "Theme",
+                trailingText = G.palette.name,
+                expanded = openSection == "theme",
+                onClick = { toggle("theme") },
+                trailingContent = {
+                    Box(
+                        Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(G.yellow)
+                            .border(1.dp, G.fg.copy(alpha = 0.45f), CircleShape)
+                    )
+                }
+            )
+            if (openSection == "theme") {
+                LiquidSettingsDivider(indented = true)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Themes.all.forEach { theme ->
+                        val active = theme.id == G.palette.id
+                        Row(
+                            Modifier
+                                .liquidPressScale(target = 0.94f)
+                                .clip(Glass.pill)
+                                .background(if (active) G.yellow.copy(alpha = 0.18f) else G.fg.copy(alpha = 0.07f))
                                 .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
-                                .clickable {
+                                .clickable { onTheme(theme) }
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(11.dp)
+                                    .clip(CircleShape)
+                                    .background(if (theme.isPureLiquid) theme.green else theme.yellow)
+                                    .border(1.dp, theme.bg0.copy(alpha = 0.7f), CircleShape)
+                            )
+                            Text(
+                                theme.name,
+                                color = if (active) G.yellow else G.fg,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            LiquidSettingsDivider(indented = true)
+
+            val percent = (G.glassLevel * 100f).roundToInt()
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Liquid Glass intensity", color = G.fg, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
+                    Text(
+                        if (percent == (G.GLASS_DEFAULT * 100f).roundToInt()) "$percent% · Default" else "$percent%",
+                        color = G.yellow,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                LiquidSlider(
+                    value = G.glassLevel,
+                    onValueChange = { G.glassLevel = it },
+                    onValueChangeFinished = { UiPrefs.saveGlass(context, G.glassLevel) },
+                    valueRange = 0f..2f
+                )
+                if (percent != (G.GLASS_DEFAULT * 100f).roundToInt()) {
+                    Text(
+                        "Reset to ${(G.GLASS_DEFAULT * 100f).roundToInt()}%",
+                        color = G.yellow,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable {
+                            G.glassLevel = G.GLASS_DEFAULT
+                            UiPrefs.saveGlass(context, G.GLASS_DEFAULT)
+                        }
+                    )
+                }
+            }
+
+            LiquidSettingsDivider(indented = true)
+
+            LiquidSettingsRow(
+                icon = Icons.Rounded.Tune,
+                iconTint = G.aqua,
+                title = "Editor toolbar order",
+                trailingText = "${visibleTools().size} active",
+                expanded = openSection == "toolbar",
+                onClick = { toggle("toolbar") }
+            )
+            if (openSection == "toolbar") {
+                LiquidSettingsDivider(indented = true)
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ToolbarOrderEditor()
+                }
+            }
+        }
+    }
+
+    // ---- Section 2: CACHE & DRAFTS ----
+    Column {
+        LiquidSectionTitle(
+            text = "Offline cache & drafts",
+            trailing = "$cachedNoteCount notes · ${formatAttachmentSize(cacheBytes)}"
+        )
+        LiquidSettingsCard {
+            LiquidSettingsSwitchRow(
+                title = "Auto-cache browsed notes",
+                subtitle = if (autoCacheAllNotes) "Caches all loaded feed & search notes plus opened notes"
+                else "Only notes you open are saved for offline viewing and editing",
+                checked = autoCacheAllNotes,
+                onCheckedChange = onToggleAutoCacheAllNotes
+            )
+            LiquidSettingsDivider()
+            LiquidSettingsSwitchRow(
+                title = "Auto-save unsaved drafts",
+                subtitle = "Protects typing against accidental close or background kill",
+                checked = autoSaveDrafts,
+                onCheckedChange = onToggleAutoSaveDrafts
+            )
+            LiquidSettingsDivider()
+            LiquidSettingsRow(
+                title = "Clear unmodified cache",
+                subtitle = buildString {
+                    append("$cachedNoteCount cached")
+                    if (pendingEditCount > 0) append(" · $pendingEditCount pending sync")
+                    if (conflictCount > 0) append(" · $conflictCount conflict(s)")
+                },
+                trailingText = formatAttachmentSize(cacheBytes),
+                titleColor = G.aqua,
+                onClick = onClearUnmodifiedCache
+            )
+            if (hasSavedDraft) {
+                LiquidSettingsDivider()
+                LiquidSettingsRow(
+                    title = "Discard saved editor draft",
+                    titleColor = G.red,
+                    onClick = onDiscardSavedDraft
+                )
+            }
+        }
+        LiquidSectionFooter("Unmodified opened media stays cached up to 150 MB. Pending offline edits are never cleared automatically.")
+    }
+
+    // ---- Section 3: MEMOS PREFERENCES ----
+    Column {
+        LiquidSectionTitle("Memos preferences", trailing = generalSetting.memoVisibility)
+        var prefErr by remember { mutableStateOf("") }
+        LiquidSettingsCard {
+            if (online) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Default visibility", color = G.fg4, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("PRIVATE", "PROTECTED", "PUBLIC").forEach { vis ->
+                            val active = generalSetting.memoVisibility == vis
+                            Box(
+                                Modifier
+                                    .liquidPressScale(target = 0.94f)
+                                    .clip(Glass.pill)
+                                    .background(if (active) G.yellow.copy(alpha = 0.20f) else G.fg.copy(alpha = 0.07f))
+                                    .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
+                                    .clickable {
+                                        scope.launch {
+                                            prefErr = ""
+                                            runCatching {
+                                                val updated = api!!.updateUserGeneralSetting(user!!.username, generalSetting.copy(memoVisibility = vis))
+                                                onGeneralSettingUpdated(updated)
+                                            }.onFailure { prefErr = friendlyMessage(it) }
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(vis, color = if (active) G.yellow else G.fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+                LiquidSettingsDivider()
+                LiquidSettingsSwitchRow(
+                    title = "Markdown source mode",
+                    subtitle = "Server editor preference",
+                    checked = editorSetting.sourceMode,
+                    onCheckedChange = { checked ->
+                        scope.launch {
+                            prefErr = ""
+                            runCatching {
+                                val updated = api!!.updateUserEditorSetting(user!!.username, checked)
+                                onEditorSettingUpdated(updated)
+                            }.onFailure { prefErr = friendlyMessage(it) }
+                        }
+                    }
+                )
+                LiquidSettingsDivider()
+                LiquidSettingsSwitchRow(
+                    title = "Send EXIF metadata on upload",
+                    checked = generalSetting.saveMediaMetadata,
+                    onCheckedChange = { checked ->
+                        scope.launch {
+                            prefErr = ""
+                            runCatching {
+                                val updated = api!!.updateUserGeneralSetting(user!!.username, generalSetting.copy(saveMediaMetadata = checked))
+                                onGeneralSettingUpdated(updated)
+                            }.onFailure { prefErr = friendlyMessage(it) }
+                        }
+                    }
+                )
+                LiquidSettingsDivider()
+            }
+            LiquidSettingsSwitchRow(
+                title = "Insert ![](file/attachments/…) on upload",
+                checked = autoInsertAttachmentMd,
+                onCheckedChange = onToggleAutoInsertMd
+            )
+            if (prefErr.isNotBlank()) {
+                Text(prefErr, color = G.red, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
+        }
+    }
+
+    // ---- Section 4: LIVE UPDATES ----
+    Column {
+        LiquidSectionTitle(
+            text = "Live sync",
+            trailing = if (!sseEnabled) "Off" else if (sseConnected) "SSE live" else "Polling"
+        )
+        LiquidSettingsCard {
+            LiquidSettingsSwitchRow(
+                title = "SSE live stream (/api/sse)",
+                checked = sseEnabled,
+                onCheckedChange = onToggleSse
+            )
+            LiquidSettingsDivider()
+            LiquidSettingsSwitchRow(
+                title = "Polling fallback (30s)",
+                checked = pollingFallback,
+                onCheckedChange = onTogglePolling
+            )
+        }
+        LiquidSectionFooter(
+            if (sseConnected) "Connected to server SSE stream." else "Using manual refresh" + if (pollingFallback) " + 30s polling." else "."
+        )
+    }
+
+    // ---- Section 5: WORKSPACE & TAGS ----
+    Column {
+        LiquidSectionTitle("Workspace & tags")
+        LiquidSettingsCard {
+            LiquidSettingsRow(
+                icon = Icons.Rounded.Label,
+                iconTint = G.aqua,
+                title = "Tags & rules",
+                trailingText = "${tagCounts.size} tags",
+                expanded = openSection == "tags",
+                onClick = { toggle("tags") }
+            )
+            if (openSection == "tags") {
+                LiquidSettingsDivider(indented = true)
+                Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassPillButton("Tag cloud (${tagCounts.size})", { showTagCloudDialog = true }, color = G.aqua, height = 36.dp)
+                    if (online) {
+                        GlassPillButton("Edit tag rules (${tagsSetting.tags.size})", { showTagRulesDialog = true }, color = G.yellow, height = 36.dp)
+                    }
+                }
+            }
+
+            if (online) {
+                LiquidSettingsDivider(indented = true)
+                LiquidSettingsRow(
+                    icon = Icons.Rounded.Group,
+                    iconTint = G.purple,
+                    title = "Spaces",
+                    trailingText = "${spaces.size} joined",
+                    showChevron = true,
+                    onClick = { showSpacesDialog = true }
+                )
+
+                LiquidSettingsDivider(indented = true)
+                LiquidSettingsRow(
+                    icon = Icons.Rounded.Bookmarks,
+                    iconTint = G.yellow,
+                    title = "Saved filters (Views)",
+                    trailingText = "${memoViews.size}",
+                    expanded = openSection == "views",
+                    onClick = { toggle("views") }
+                )
+                if (openSection == "views") {
+                    LiquidSettingsDivider(indented = true)
+                    var newTitle by remember { mutableStateOf("") }
+                    var newFilter by remember { mutableStateOf("") }
+                    var newEmoji by remember { mutableStateOf("📌") }
+                    var editingView by remember { mutableStateOf<MemoView?>(null) }
+                    var err by remember { mutableStateOf("") }
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (err.isNotBlank()) Text(err, color = G.red, fontSize = 12.sp)
+                        memoViews.forEachIndexed { idx, view ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).clickable { onApplyView(view); onBack() }) {
+                                    Text("${view.icon?.emoji.orEmpty()} ${view.title}".trim(), color = G.fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Text(view.filter, color = G.gray, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = {
+                                    editingView = view; newTitle = view.title; newFilter = view.filter; newEmoji = view.icon?.emoji ?: "📌"
+                                }, modifier = Modifier.size(30.dp)) { Icon(Icons.Rounded.Edit, "Edit view", tint = G.aqua, modifier = Modifier.size(16.dp)) }
+                                if (idx > 0) {
+                                    IconButton(onClick = {
+                                        val reordered = memoViews.toMutableList().apply { add(idx - 1, removeAt(idx)) }
+                                        scope.launch {
+                                            runCatching { onViewsUpdated(api!!.reorderMemoViews(user!!.username, reordered.map { it.name })) }
+                                                .onFailure { err = friendlyMessage(it) }
+                                        }
+                                    }, modifier = Modifier.size(30.dp)) { Icon(Icons.Rounded.ArrowUpward, "Move up", tint = G.fg4, modifier = Modifier.size(16.dp)) }
+                                }
+                                if (idx < memoViews.lastIndex) {
+                                    IconButton(onClick = {
+                                        val reordered = memoViews.toMutableList().apply { add(idx + 1, removeAt(idx)) }
+                                        scope.launch {
+                                            runCatching { onViewsUpdated(api!!.reorderMemoViews(user!!.username, reordered.map { it.name })) }
+                                                .onFailure { err = friendlyMessage(it) }
+                                        }
+                                    }, modifier = Modifier.size(30.dp)) { Icon(Icons.Rounded.ArrowDownward, "Move down", tint = G.fg4, modifier = Modifier.size(16.dp)) }
+                                }
+                                IconButton(onClick = {
                                     scope.launch {
-                                        err = ""
                                         runCatching {
-                                            val updated = api!!.updateUserGeneralSetting(user!!.username, generalSetting.copy(memoVisibility = vis))
-                                            onGeneralSettingUpdated(updated)
+                                            api!!.deleteMemoView(view.name)
+                                            onViewsUpdated(memoViews.filterNot { it.name == view.name })
                                         }.onFailure { err = friendlyMessage(it) }
                                     }
-                                }.padding(horizontal = 9.dp, vertical = 4.dp)
-                        ) { Text(vis, color = if (active) G.yellow else G.fg, fontSize = 11.sp) }
+                                }, modifier = Modifier.size(30.dp)) { Icon(Icons.Rounded.DeleteOutline, "Delete view", tint = G.red, modifier = Modifier.size(16.dp)) }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(newEmoji, { newEmoji = it }, label = { Text("Icon") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.width(64.dp))
+                            OutlinedTextField(newTitle, { newTitle = it }, label = { Text("Title") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
+                        }
+                        OutlinedTextField(newFilter, { newFilter = it }, label = { Text("CEL filter") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GlassPillButton(if (editingView == null) "Add view" else "Save view", {
+                                scope.launch {
+                                    err = ""
+                                    runCatching {
+                                        val ed = editingView
+                                        val icon = newEmoji.trim().takeIf { it.isNotBlank() }?.let { MemoIcon(emoji = it) }
+                                        if (ed == null) {
+                                            val created = api!!.createMemoView(user!!.username, newTitle.trim(), newFilter.trim(), icon?.emoji)
+                                            onViewsUpdated(memoViews + created)
+                                        } else {
+                                            val updated = api!!.updateMemoView(ed.copy(title = newTitle.trim(), filter = newFilter.trim(), icon = icon))
+                                            onViewsUpdated(memoViews.map { if (it.name == ed.name) updated else it })
+                                            editingView = null
+                                        }
+                                        newTitle = ""; newFilter = ""
+                                    }.onFailure { err = friendlyMessage(it) }
+                                }
+                            }, color = G.yellow, enabled = newTitle.isNotBlank() && newFilter.isNotBlank(), height = 36.dp)
+                            if (editingView != null) {
+                                GlassPillButton("Cancel", { editingView = null; newTitle = ""; newFilter = "" }, color = G.fg4, height = 36.dp)
+                            }
+                        }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Markdown source mode (server)", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = editorSetting.sourceMode,
-                        onCheckedChange = { checked ->
-                            scope.launch {
-                                err = ""
-                                runCatching {
-                                    val updated = api!!.updateUserEditorSetting(user!!.username, checked)
-                                    onEditorSettingUpdated(updated)
-                                }.onFailure { err = friendlyMessage(it) }
-                            }
-                        },
-                        colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow)
-                    )
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Send EXIF metadata on upload", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = generalSetting.saveMediaMetadata,
-                        onCheckedChange = { checked ->
-                            scope.launch {
-                                err = ""
-                                runCatching {
-                                    val updated = api!!.updateUserGeneralSetting(user!!.username, generalSetting.copy(saveMediaMetadata = checked))
-                                    onGeneralSettingUpdated(updated)
-                                }.onFailure { err = friendlyMessage(it) }
-                            }
-                        },
-                        colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow)
-                    )
-                }
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Insert ![](file/attachments/…) on upload", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Switch(
-                    checked = autoInsertAttachmentMd,
-                    onCheckedChange = onToggleAutoInsertMd,
-                    colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow)
-                )
-            }
-            if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
-        }
-    }
 
-    // 4. Tag Rules & Tag Cloud
-    SettingsPill(
-        icon = Icons.Filled.Label,
-        title = "Tags & rules",
-        subtitle = "${tagCounts.size} tags · ${tagsSetting.tags.size} rules",
-        expanded = openSection == "tags",
-        onClick = { toggle("tags") }
-    )
-    if (openSection == "tags") {
-        Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            GlassPillButton("Open tag cloud (${tagCounts.size})", { showTagCloudDialog = true }, color = G.aqua)
-            if (online) {
-                GlassPillButton("Edit tag color & blur rules (${tagsSetting.tags.size})", { showTagRulesDialog = true }, color = G.yellow)
+                if (media != null) {
+                    LiquidSettingsDivider(indented = true)
+                    LiquidSettingsRow(
+                        icon = Icons.Rounded.AttachFile,
+                        iconTint = G.orange,
+                        title = "All attachments",
+                        showChevron = true,
+                        onClick = { showAttachmentsDialog = true }
+                    )
+                }
             }
         }
     }
 
-    // 5. Personal Access Tokens (PAT)
+    // ---- Section 6: SECURITY, NOTIFICATIONS & WEBHOOKS (online only) ----
     if (online) {
-        SettingsPill(
-            icon = Icons.Filled.Key,
-            title = "Access tokens (PAT)",
-            expanded = openSection == "pats",
-            onClick = { toggle("pats") }
-        )
-        if (openSection == "pats") {
-            var pats by remember { mutableStateOf<List<PersonalAccessToken>>(emptyList()) }
-            var newDesc by remember { mutableStateOf("umeos Android") }
-            var days by remember { mutableStateOf("90") }
-            var mintedToken by remember { mutableStateOf("") }
-            var err by remember { mutableStateOf("") }
-            LaunchedEffect(Unit) {
-                runCatching { pats = api!!.listPersonalAccessTokens(user!!.username) }.onFailure { err = friendlyMessage(it) }
-            }
-            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
-                if (mintedToken.isNotBlank()) {
-                    Column(Modifier.fillMaxWidth().background(G.green.copy(alpha = 0.14f), Glass.small).padding(8.dp)) {
-                        Text("Copy token now (shown once):", color = G.green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Text(mintedToken, color = G.fg, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                        GlassPillButton("Copy token", { clip.setText(AnnotatedString(mintedToken)) }, icon = Icons.Filled.ContentCopy, color = G.green, height = 32.dp)
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(newDesc, { newDesc = it }, label = { Text("Description") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
-                    OutlinedTextField(days, { days = it }, label = { Text("Days") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.width(68.dp))
-                }
-                GlassPillButton("Create PAT", {
-                    scope.launch {
-                        err = ""
+        Column {
+            LiquidSectionTitle("Security & integrations")
+            LiquidSettingsCard {
+                LiquidSettingsRow(
+                    icon = Icons.Rounded.Notifications,
+                    iconTint = G.red,
+                    title = "Notifications & invites",
+                    trailingText = if (unreadNotificationCount > 0) "$unreadNotificationCount unread" else null,
+                    expanded = openSection == "notifs",
+                    onClick = { toggle("notifs") }
+                )
+                if (openSection == "notifs") {
+                    LiquidSettingsDivider(indented = true)
+                    var notifs by remember { mutableStateOf<List<UserNotification>>(emptyList()) }
+                    var invites by remember { mutableStateOf<List<SpaceInvitation>>(emptyList()) }
+                    var err by remember { mutableStateOf("") }
+                    LaunchedEffect(Unit) {
                         runCatching {
-                            val res = api!!.createPersonalAccessToken(user!!.username, newDesc.trim().ifBlank { "Android" }, days.toIntOrNull() ?: 0)
-                            mintedToken = res.token
-                            pats = api.listPersonalAccessTokens(user.username)
+                            notifs = api!!.listNotifications(user!!.username)
+                            invites = runCatching { api.listUserSpaceInvitations(user.username) }.getOrDefault(emptyList())
                         }.onFailure { err = friendlyMessage(it) }
                     }
-                }, color = G.yellow)
-                pats.forEach { pat ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(pat.description.ifBlank { pat.name.substringAfterLast('/') }, color = G.fg, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Last used: ${pat.lastUseTime?.take(10) ?: "never"} · Exp: ${pat.expireTime?.take(10) ?: "never"}", color = G.gray, fontSize = 10.sp)
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (err.isNotBlank()) Text(err, color = G.red, fontSize = 12.sp)
+                        invites.forEach { inv ->
+                            Column(Modifier.fillMaxWidth().background(G.aqua.copy(alpha = 0.12f), Glass.small).padding(10.dp)) {
+                                Text("Space invite: ${inv.space?.title ?: inv.name} (${inv.role})", color = G.aqua, fontSize = 12.5.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                                    GlassPillButton("Accept", {
+                                        scope.launch {
+                                            runCatching {
+                                                api!!.acceptSpaceInvitation(inv.name)
+                                                invites = invites.filterNot { it.name == inv.name }
+                                                onSpacesUpdated(api.listSpaces())
+                                            }.onFailure { err = friendlyMessage(it) }
+                                        }
+                                    }, color = G.green, height = 32.dp)
+                                    GlassPillButton("Decline", {
+                                        scope.launch {
+                                            runCatching {
+                                                api!!.declineSpaceInvitation(inv.name)
+                                                invites = invites.filterNot { it.name == inv.name }
+                                            }.onFailure { err = friendlyMessage(it) }
+                                        }
+                                    }, color = G.red, height = 32.dp)
+                                }
+                            }
                         }
-                        IconButton(onClick = {
+                        if (notifs.isEmpty() && invites.isEmpty()) Text("No notifications.", color = G.gray, fontSize = 12.5.sp)
+                        notifs.forEach { n ->
+                            val targetMemo = n.memoComment?.memo ?: n.memoMention?.memo.orEmpty()
+                            val snippet = n.memoComment?.memoSnippet ?: n.memoMention?.memoSnippet ?: n.spaceInvitation?.space?.title.orEmpty()
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).clickable(enabled = targetMemo.isNotBlank()) {
+                                    onOpenMemoName(targetMemo); onBack()
+                                }) {
+                                    Text("${n.type} · ${n.status}", color = if (n.status == "UNREAD") G.yellow else G.gray, fontSize = 11.5.sp)
+                                    Text(snippet.ifBlank { n.sender }, color = G.fg, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (n.status == "UNREAD") {
+                                    IconButton(onClick = {
+                                        scope.launch {
+                                            runCatching {
+                                                val updated = api!!.updateNotificationStatus(n.name, "ARCHIVED")
+                                                notifs = notifs.map { if (it.name == n.name) updated else it }
+                                            }.onFailure { err = friendlyMessage(it) }
+                                        }
+                                    }) { Icon(Icons.Rounded.Check, "Mark read", tint = G.green, modifier = Modifier.size(18.dp)) }
+                                }
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        runCatching {
+                                            api!!.deleteNotification(n.name)
+                                            notifs = notifs.filterNot { it.name == n.name }
+                                        }.onFailure { err = friendlyMessage(it) }
+                                    }
+                                }) { Icon(Icons.Rounded.DeleteOutline, "Delete", tint = G.red, modifier = Modifier.size(18.dp)) }
+                            }
+                        }
+                    }
+                }
+
+                LiquidSettingsDivider(indented = true)
+                LiquidSettingsRow(
+                    icon = Icons.Rounded.Key,
+                    iconTint = G.yellow,
+                    title = "Access tokens (PAT)",
+                    expanded = openSection == "pats",
+                    onClick = { toggle("pats") }
+                )
+                if (openSection == "pats") {
+                    LiquidSettingsDivider(indented = true)
+                    var pats by remember { mutableStateOf<List<PersonalAccessToken>>(emptyList()) }
+                    var newDesc by remember { mutableStateOf("umeos Android") }
+                    var days by remember { mutableStateOf("90") }
+                    var mintedToken by remember { mutableStateOf("") }
+                    var err by remember { mutableStateOf("") }
+                    LaunchedEffect(Unit) {
+                        runCatching { pats = api!!.listPersonalAccessTokens(user!!.username) }.onFailure { err = friendlyMessage(it) }
+                    }
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (err.isNotBlank()) Text(err, color = G.red, fontSize = 12.sp)
+                        if (mintedToken.isNotBlank()) {
+                            Column(Modifier.fillMaxWidth().background(G.green.copy(alpha = 0.14f), Glass.small).padding(10.dp)) {
+                                Text("Copy token now (shown once):", color = G.green, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                Text(mintedToken, color = G.fg, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
+                                Spacer(Modifier.height(6.dp))
+                                GlassPillButton("Copy token", { clip.setText(AnnotatedString(mintedToken)) }, icon = Icons.Rounded.ContentCopy, color = G.green, height = 32.dp)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(newDesc, { newDesc = it }, label = { Text("Description") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
+                            OutlinedTextField(days, { days = it }, label = { Text("Days") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.width(72.dp))
+                        }
+                        GlassPillButton("Create PAT", {
                             scope.launch {
+                                err = ""
                                 runCatching {
-                                    api!!.deletePersonalAccessToken(pat.name)
-                                    pats = pats.filterNot { it.name == pat.name }
+                                    val res = api!!.createPersonalAccessToken(user!!.username, newDesc.trim().ifBlank { "Android" }, days.toIntOrNull() ?: 0)
+                                    mintedToken = res.token
+                                    pats = api.listPersonalAccessTokens(user.username)
                                 }.onFailure { err = friendlyMessage(it) }
                             }
-                        }) { Icon(Icons.Filled.Delete, "Revoke", tint = G.red, modifier = Modifier.size(18.dp)) }
-                    }
-                }
-                if (pats.isNotEmpty()) {
-                    Text("Revoking the active token signs out on next request.", color = G.gray, fontSize = 10.sp)
-                }
-            }
-        }
-    }
-
-    // 6. Linked Identities (SSO)
-    if (online) {
-        SettingsPill(
-            icon = Icons.Filled.Link,
-            title = "Linked identities",
-            expanded = openSection == "sso",
-            onClick = { toggle("sso") }
-        )
-        if (openSection == "sso") {
-            var linked by remember { mutableStateOf<List<LinkedIdentity>>(emptyList()) }
-            var idps by remember { mutableStateOf<List<IdentityProvider>>(emptyList()) }
-            var err by remember { mutableStateOf("") }
-            LaunchedEffect(Unit) {
-                runCatching {
-                    linked = api!!.listLinkedIdentities(user!!.username)
-                    idps = runCatching { api.identityProviders() }.getOrDefault(emptyList())
-                }.onFailure { err = friendlyMessage(it) }
-            }
-            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
-                if (linked.isEmpty()) Text("No linked SSO accounts.", color = G.gray, fontSize = 12.sp)
-                linked.forEach { li ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(li.identityProvider.removePrefix("identity-providers/"), color = G.fg, fontSize = 12.sp)
-                            Text(li.externalUid, color = G.gray, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        IconButton(onClick = {
-                            scope.launch {
-                                runCatching { api!!.deleteLinkedIdentity(li.name); linked = linked.filterNot { it.name == li.name } }
-                                    .onFailure { err = friendlyMessage(it) }
+                        }, color = G.yellow, height = 36.dp)
+                        pats.forEach { pat ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(pat.description.ifBlank { pat.name.substringAfterLast('/') }, color = G.fg, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Last used: ${pat.lastUseTime?.take(10) ?: "never"} · Exp: ${pat.expireTime?.take(10) ?: "never"}", color = G.gray, fontSize = 10.5.sp)
+                                }
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        runCatching {
+                                            api!!.deletePersonalAccessToken(pat.name)
+                                            pats = pats.filterNot { it.name == pat.name }
+                                        }.onFailure { err = friendlyMessage(it) }
+                                    }
+                                }) { Icon(Icons.Rounded.DeleteOutline, "Revoke", tint = G.red, modifier = Modifier.size(18.dp)) }
                             }
-                        }) { Icon(Icons.Filled.Delete, "Unlink", tint = G.red, modifier = Modifier.size(18.dp)) }
+                        }
                     }
                 }
-                idps.forEach { idp ->
-                    GlassPillButton("Link ${idp.title.ifBlank { idp.name }}", {
-                        val pending = PendingOAuthState(
-                            baseUrl = baseUrl.trimEnd('/'),
-                            idpName = idp.name,
-                            state = java.util.UUID.randomUUID().toString(),
-                            codeVerifier = java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID().toString()
-                        )
-                        val url = buildOAuthAuthorizationUrl(idp, pending)
-                        if (url != null) {
-                            onStartLinkSso(idp, pending)
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                        }
-                    }, color = G.aqua, height = 34.dp)
-                }
-            }
-        }
-    }
 
-    // 7. Notifications & Pending Space Invitations
-    if (online) {
-        SettingsPill(
-            icon = Icons.Filled.Notifications,
-            title = "Notifications & invites",
-            subtitle = if (unreadNotificationCount > 0) "$unreadNotificationCount unread" else "",
-            expanded = openSection == "notifs",
-            onClick = { toggle("notifs") }
-        )
-        if (openSection == "notifs") {
-            var notifs by remember { mutableStateOf<List<UserNotification>>(emptyList()) }
-            var invites by remember { mutableStateOf<List<SpaceInvitation>>(emptyList()) }
-            var err by remember { mutableStateOf("") }
-            LaunchedEffect(Unit) {
-                runCatching {
-                    notifs = api!!.listNotifications(user!!.username)
-                    invites = runCatching { api.listUserSpaceInvitations(user.username) }.getOrDefault(emptyList())
-                }.onFailure { err = friendlyMessage(it) }
-            }
-            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
-                invites.forEach { inv ->
-                    Column(Modifier.fillMaxWidth().background(G.aqua.copy(alpha = 0.10f), Glass.small).padding(8.dp)) {
-                        Text("Space invite: ${inv.space?.title ?: inv.name} (${inv.role})", color = G.aqua, fontSize = 12.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                            GlassPillButton("Accept", {
+                LiquidSettingsDivider(indented = true)
+                LiquidSettingsRow(
+                    icon = Icons.Rounded.Link,
+                    iconTint = G.blue,
+                    title = "Linked identities (SSO)",
+                    expanded = openSection == "sso",
+                    onClick = { toggle("sso") }
+                )
+                if (openSection == "sso") {
+                    LiquidSettingsDivider(indented = true)
+                    var linked by remember { mutableStateOf<List<LinkedIdentity>>(emptyList()) }
+                    var idps by remember { mutableStateOf<List<IdentityProvider>>(emptyList()) }
+                    var err by remember { mutableStateOf("") }
+                    LaunchedEffect(Unit) {
+                        runCatching {
+                            linked = api!!.listLinkedIdentities(user!!.username)
+                            idps = runCatching { api.identityProviders() }.getOrDefault(emptyList())
+                        }.onFailure { err = friendlyMessage(it) }
+                    }
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (err.isNotBlank()) Text(err, color = G.red, fontSize = 12.sp)
+                        if (linked.isEmpty()) Text("No linked SSO accounts.", color = G.gray, fontSize = 12.5.sp)
+                        linked.forEach { li ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(li.identityProvider.removePrefix("identity-providers/"), color = G.fg, fontSize = 12.5.sp)
+                                    Text(li.externalUid, color = G.gray, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        runCatching { api!!.deleteLinkedIdentity(li.name); linked = linked.filterNot { it.name == li.name } }
+                                            .onFailure { err = friendlyMessage(it) }
+                                    }
+                                }) { Icon(Icons.Rounded.DeleteOutline, "Unlink", tint = G.red, modifier = Modifier.size(18.dp)) }
+                            }
+                        }
+                        idps.forEach { idp ->
+                            GlassPillButton("Link ${idp.title.ifBlank { idp.name }}", {
+                                val pending = PendingOAuthState(
+                                    baseUrl = baseUrl.trimEnd('/'),
+                                    idpName = idp.name,
+                                    state = java.util.UUID.randomUUID().toString(),
+                                    codeVerifier = java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID().toString()
+                                )
+                                val url = buildOAuthAuthorizationUrl(idp, pending)
+                                if (url != null) {
+                                    onStartLinkSso(idp, pending)
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                }
+                            }, color = G.aqua, height = 34.dp)
+                        }
+                    }
+                }
+
+                LiquidSettingsDivider(indented = true)
+                LiquidSettingsRow(
+                    icon = Icons.Rounded.Webhook,
+                    iconTint = G.aqua,
+                    title = "Webhooks",
+                    expanded = openSection == "webhooks",
+                    onClick = { toggle("webhooks") }
+                )
+                if (openSection == "webhooks") {
+                    LiquidSettingsDivider(indented = true)
+                    var hooks by remember { mutableStateOf<List<UserWebhook>>(emptyList()) }
+                    var name by remember { mutableStateOf("") }
+                    var url by remember { mutableStateOf("") }
+                    var editingHook by remember { mutableStateOf<UserWebhook?>(null) }
+                    var revealedSecret by remember { mutableStateOf("") }
+                    var err by remember { mutableStateOf("") }
+                    LaunchedEffect(Unit) {
+                        runCatching { hooks = api!!.listWebhooks(user!!.username) }.onFailure { err = friendlyMessage(it) }
+                    }
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (err.isNotBlank()) Text(err, color = G.red, fontSize = 12.sp)
+                        if (revealedSecret.isNotBlank()) {
+                            Text("Secret: $revealedSecret", color = G.aqua, fontSize = 12.sp, modifier = Modifier.clickable { clip.setText(AnnotatedString(revealedSecret)) })
+                        }
+                        OutlinedTextField(name, { name = it }, label = { Text("Display name") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(url, { url = it }, label = { Text("Webhook URL") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GlassPillButton(if (editingHook == null) "Add webhook" else "Save webhook", {
                                 scope.launch {
+                                    err = ""
                                     runCatching {
-                                        api!!.acceptSpaceInvitation(inv.name)
-                                        invites = invites.filterNot { it.name == inv.name }
-                                        onSpacesUpdated(api.listSpaces())
+                                        val ed = editingHook
+                                        if (ed == null) {
+                                            val created = api!!.createWebhook(user!!.username, name.trim(), url.trim())
+                                            hooks = hooks + created
+                                        } else {
+                                            val updated = api!!.updateWebhook(ed.name, name.trim(), url.trim())
+                                            hooks = hooks.map { if (it.name == ed.name) updated else it }
+                                            editingHook = null
+                                        }
+                                        name = ""; url = ""
                                     }.onFailure { err = friendlyMessage(it) }
                                 }
-                            }, color = G.green, height = 30.dp)
-                            GlassPillButton("Decline", {
-                                scope.launch {
-                                    runCatching {
-                                        api!!.declineSpaceInvitation(inv.name)
-                                        invites = invites.filterNot { it.name == inv.name }
-                                    }.onFailure { err = friendlyMessage(it) }
-                                }
-                            }, color = G.red, height = 30.dp)
-                        }
-                    }
-                }
-                if (notifs.isEmpty() && invites.isEmpty()) Text("No notifications.", color = G.gray, fontSize = 12.sp)
-                notifs.forEach { n ->
-                    val targetMemo = n.memoComment?.memo ?: n.memoMention?.memo.orEmpty()
-                    val snippet = n.memoComment?.memoSnippet ?: n.memoMention?.memoSnippet ?: n.spaceInvitation?.space?.title.orEmpty()
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).clickable(enabled = targetMemo.isNotBlank()) {
-                            onOpenMemoName(targetMemo)
-                            onBack()
-                        }) {
-                            Text("${n.type} · ${n.status}", color = if (n.status == "UNREAD") G.yellow else G.gray, fontSize = 11.sp)
-                            Text(snippet.ifBlank { n.sender }, color = G.fg, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (n.status == "UNREAD") {
-                            IconButton(onClick = {
-                                scope.launch {
-                                    runCatching {
-                                        val updated = api!!.updateNotificationStatus(n.name, "ARCHIVED")
-                                        notifs = notifs.map { if (it.name == n.name) updated else it }
-                                    }.onFailure { err = friendlyMessage(it) }
-                                }
-                            }) { Icon(Icons.Filled.Check, "Mark read", tint = G.green, modifier = Modifier.size(18.dp)) }
-                        }
-                        IconButton(onClick = {
-                            scope.launch {
-                                runCatching {
-                                    api!!.deleteNotification(n.name)
-                                    notifs = notifs.filterNot { it.name == n.name }
-                                }.onFailure { err = friendlyMessage(it) }
+                            }, color = G.yellow, enabled = url.isNotBlank(), height = 36.dp)
+                            if (editingHook != null) {
+                                GlassPillButton("Cancel", { editingHook = null; name = ""; url = "" }, color = G.fg4, height = 36.dp)
                             }
-                        }) { Icon(Icons.Filled.Delete, "Delete", tint = G.red, modifier = Modifier.size(18.dp)) }
+                        }
+                        hooks.forEach { h ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).clickable {
+                                    scope.launch {
+                                        runCatching { revealedSecret = api!!.getWebhookSigningSecret(h.name) }
+                                            .onFailure { err = friendlyMessage(it) }
+                                    }
+                                }) {
+                                    Text(h.displayName.ifBlank { h.url }, color = G.fg, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${h.url} · tap for secret", color = G.gray, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = { editingHook = h; name = h.displayName; url = h.url }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Rounded.Edit, "Edit webhook", tint = G.aqua, modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        runCatching { api!!.deleteWebhook(h.name); hooks = hooks.filterNot { it.name == h.name } }
+                                            .onFailure { err = friendlyMessage(it) }
+                                    }
+                                }, modifier = Modifier.size(30.dp)) { Icon(Icons.Rounded.DeleteOutline, "Delete webhook", tint = G.red, modifier = Modifier.size(16.dp)) }
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    // 8. Spaces
-    if (online) {
-        SettingsPill(
-            icon = Icons.Filled.Group,
-            title = "Spaces",
-            subtitle = "${spaces.size} joined",
-            onClick = { showSpacesDialog = true }
-        )
-    }
-
-    // 9. Saved Filters (MemoViews)
-    if (online) {
-        SettingsPill(
-            icon = Icons.Filled.Bookmarks,
-            title = "Saved filters (Views)",
-            subtitle = "${memoViews.size}",
-            expanded = openSection == "views",
-            onClick = { toggle("views") }
-        )
-        if (openSection == "views") {
-            var newTitle by remember { mutableStateOf("") }
-            var newFilter by remember { mutableStateOf("") }
-            var newEmoji by remember { mutableStateOf("📌") }
-            var editingView by remember { mutableStateOf<MemoView?>(null) }
-            var err by remember { mutableStateOf("") }
-            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
-                memoViews.forEachIndexed { idx, view ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).clickable { onApplyView(view); onBack() }) {
-                            Text("${view.icon?.emoji.orEmpty()} ${view.title}".trim(), color = G.fg, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                            Text(view.filter, color = G.gray, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        IconButton(onClick = {
-                            editingView = view
-                            newTitle = view.title
-                            newFilter = view.filter
-                            newEmoji = view.icon?.emoji ?: "📌"
-                        }, modifier = Modifier.size(28.dp)) { Icon(Icons.Filled.Edit, "Edit view", tint = G.aqua, modifier = Modifier.size(15.dp)) }
-                        if (idx > 0) {
-                            IconButton(onClick = {
-                                val reordered = memoViews.toMutableList().apply { add(idx - 1, removeAt(idx)) }
-                                scope.launch {
-                                    runCatching { onViewsUpdated(api!!.reorderMemoViews(user!!.username, reordered.map { it.name })) }
-                                        .onFailure { err = friendlyMessage(it) }
-                                }
-                            }, modifier = Modifier.size(28.dp)) { Icon(Icons.Filled.ArrowUpward, "Move up", tint = G.fg4, modifier = Modifier.size(15.dp)) }
-                        }
-                        if (idx < memoViews.lastIndex) {
-                            IconButton(onClick = {
-                                val reordered = memoViews.toMutableList().apply { add(idx + 1, removeAt(idx)) }
-                                scope.launch {
-                                    runCatching { onViewsUpdated(api!!.reorderMemoViews(user!!.username, reordered.map { it.name })) }
-                                        .onFailure { err = friendlyMessage(it) }
-                                }
-                            }, modifier = Modifier.size(28.dp)) { Icon(Icons.Filled.ArrowDownward, "Move down", tint = G.fg4, modifier = Modifier.size(15.dp)) }
-                        }
-                        IconButton(onClick = {
-                            scope.launch {
-                                runCatching {
-                                    api!!.deleteMemoView(view.name)
-                                    onViewsUpdated(memoViews.filterNot { it.name == view.name })
-                                }.onFailure { err = friendlyMessage(it) }
-                            }
-                        }, modifier = Modifier.size(28.dp)) { Icon(Icons.Filled.Delete, "Delete view", tint = G.red, modifier = Modifier.size(15.dp)) }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(newEmoji, { newEmoji = it }, label = { Text("Icon") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.width(64.dp))
-                    OutlinedTextField(newTitle, { newTitle = it }, label = { Text("Title") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
-                }
-                OutlinedTextField(newFilter, { newFilter = it }, label = { Text("CEL filter") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GlassPillButton(if (editingView == null) "Add view" else "Save view", {
-                        scope.launch {
-                            err = ""
-                            runCatching {
-                                val ed = editingView
-                                val icon = newEmoji.trim().takeIf { it.isNotBlank() }?.let { MemoIcon(emoji = it) }
-                                if (ed == null) {
-                                    val created = api!!.createMemoView(user!!.username, newTitle.trim(), newFilter.trim(), icon?.emoji)
-                                    onViewsUpdated(memoViews + created)
-                                } else {
-                                    val updated = api!!.updateMemoView(ed.copy(title = newTitle.trim(), filter = newFilter.trim(), icon = icon))
-                                    onViewsUpdated(memoViews.map { if (it.name == ed.name) updated else it })
-                                    editingView = null
-                                }
-                                newTitle = ""; newFilter = ""
-                            }.onFailure { err = friendlyMessage(it) }
-                        }
-                    }, color = G.yellow, enabled = newTitle.isNotBlank() && newFilter.isNotBlank())
-                    if (editingView != null) {
-                        GlassPillButton("Cancel", { editingView = null; newTitle = ""; newFilter = "" }, color = G.fg4)
-                    }
-                }
-            }
-        }
-    }
-
-    // 10. Webhooks
-    if (online) {
-        SettingsPill(
-            icon = Icons.Filled.Webhook,
-            title = "Webhooks",
-            expanded = openSection == "webhooks",
-            onClick = { toggle("webhooks") }
-        )
-        if (openSection == "webhooks") {
-            var hooks by remember { mutableStateOf<List<UserWebhook>>(emptyList()) }
-            var name by remember { mutableStateOf("") }
-            var url by remember { mutableStateOf("") }
-            var editingHook by remember { mutableStateOf<UserWebhook?>(null) }
-            var revealedSecret by remember { mutableStateOf("") }
-            var err by remember { mutableStateOf("") }
-            LaunchedEffect(Unit) {
-                runCatching { hooks = api!!.listWebhooks(user!!.username) }.onFailure { err = friendlyMessage(it) }
-            }
-            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
-                if (revealedSecret.isNotBlank()) {
-                    Text("Secret: $revealedSecret", color = G.aqua, fontSize = 11.sp, modifier = Modifier.clickable { clip.setText(AnnotatedString(revealedSecret)) })
-                }
-                OutlinedTextField(name, { name = it }, label = { Text("Display name") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(url, { url = it }, label = { Text("Webhook URL") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GlassPillButton(if (editingHook == null) "Add webhook" else "Save webhook", {
-                        scope.launch {
-                            err = ""
-                            runCatching {
-                                val ed = editingHook
-                                if (ed == null) {
-                                    val created = api!!.createWebhook(user!!.username, name.trim(), url.trim())
-                                    hooks = hooks + created
-                                } else {
-                                    val updated = api!!.updateWebhook(ed.name, name.trim(), url.trim())
-                                    hooks = hooks.map { if (it.name == ed.name) updated else it }
-                                    editingHook = null
-                                }
-                                name = ""; url = ""
-                            }.onFailure { err = friendlyMessage(it) }
-                        }
-                    }, color = G.yellow, enabled = url.isNotBlank())
-                    if (editingHook != null) {
-                        GlassPillButton("Cancel", { editingHook = null; name = ""; url = "" }, color = G.fg4)
-                    }
-                }
-                hooks.forEach { h ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).clickable {
-                            scope.launch {
-                                runCatching { revealedSecret = api!!.getWebhookSigningSecret(h.name) }
-                                    .onFailure { err = friendlyMessage(it) }
-                            }
-                        }) {
-                            Text(h.displayName.ifBlank { h.url }, color = G.fg, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${h.url} · tap for secret", color = G.gray, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        IconButton(onClick = { editingHook = h; name = h.displayName; url = h.url }, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Filled.Edit, "Edit webhook", tint = G.aqua, modifier = Modifier.size(16.dp))
-                        }
-                        IconButton(onClick = {
-                            scope.launch {
-                                runCatching { api!!.deleteWebhook(h.name); hooks = hooks.filterNot { it.name == h.name } }
-                                    .onFailure { err = friendlyMessage(it) }
-                            }
-                        }, modifier = Modifier.size(30.dp)) { Icon(Icons.Filled.Delete, "Delete webhook", tint = G.red, modifier = Modifier.size(16.dp)) }
-                    }
-                }
-            }
-        }
-    }
-
-    // 11. Attachments Gallery Browser
-    if (online && media != null) {
-        SettingsPill(
-            icon = Icons.Filled.AttachFile,
-            title = "All attachments",
-            onClick = { showAttachmentsDialog = true }
-        )
-    }
-
-    // 12. Import, Export & Share Token Lookup
-    SettingsPill(
-        icon = Icons.Filled.UploadFile,
-        title = "Import, export & shares",
-        expanded = openSection == "import",
-        onClick = { toggle("import") }
-    )
-    if (openSection == "import") {
-        var shareToken by remember { mutableStateOf("") }
-        Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    // ---- Section 7: DATA, USAGE & SERVER ----
+    Column {
+        LiquidSectionTitle("Data & server")
+        LiquidSettingsCard {
             if (online) {
-                GlassPillButton("Import Memos .zip archive", { showImportDialog = true }, color = G.yellow)
-            }
-            GlassPillButton("Export offline notes .zip", onExportOffline, color = G.aqua)
-            if (baseUrl.isNotBlank()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(shareToken, { shareToken = it }, label = { Text("Share token / URL") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
-                    GlassPillButton("Open", { onOpenSharedToken(shareToken.trim()) }, color = G.yellow, enabled = shareToken.isNotBlank(), height = 44.dp)
-                }
-            }
-        }
-    }
-
-    // 13. Local Cache & Drafts
-    SettingsPill(
-        icon = Icons.Filled.DataUsage,
-        title = "Local cache & drafts",
-        subtitle = "$cachedNoteCount cached · ${formatAttachmentSize(cacheBytes)}",
-        expanded = openSection == "cache",
-        onClick = { toggle("cache") }
-    )
-    if (openSection == "cache") {
-        Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                "Cached notes: $cachedNoteCount · Pending offline edits: $pendingEditCount" +
-                    if (conflictCount > 0) " · Conflicts: $conflictCount" else "",
-                color = G.fg,
-                fontSize = 12.sp
-            )
-            Text(
-                "Media & note cache size: ${formatAttachmentSize(cacheBytes)} (opened media stays cached up to 150 MB)",
-                color = G.gray,
-                fontSize = 11.sp
-            )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Auto-cache browsed notes", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Switch(
-                    checked = autoCacheAllNotes,
-                    onCheckedChange = onToggleAutoCacheAllNotes,
-                    colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow)
+                LiquidSettingsRow(
+                    icon = Icons.Rounded.DataUsage,
+                    iconTint = G.green,
+                    title = "Usage & stats",
+                    expanded = openSection == "usage",
+                    onClick = { toggle("usage") }
                 )
+                if (openSection == "usage") {
+                    LiquidSettingsDivider(indented = true)
+                    var usage by remember { mutableStateOf<UserUsage?>(null) }
+                    var stats by remember { mutableStateOf<UserStats?>(null) }
+                    var err by remember { mutableStateOf("") }
+                    LaunchedEffect(Unit) {
+                        runCatching {
+                            usage = runCatching { api!!.getUserUsage(user!!.username) }.getOrNull()
+                            stats = api!!.getUserStats(user!!.username, "parent == null")
+                        }.onFailure { err = friendlyMessage(it) }
+                    }
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (err.isNotBlank()) Text(err, color = G.red, fontSize = 12.sp)
+                        usage?.let { u ->
+                            val memoLimitText = if (u.limits.memoCount > 0) " / ${u.limits.memoCount}" else " (unlimited)"
+                            Text("Memos: ${u.memoCount}$memoLimitText", color = G.fg, fontSize = 13.sp)
+                            val storeLimit = u.limits.storageBytes
+                            Text(
+                                "Storage: ${formatAttachmentSize(u.storageBytes)}" + if (storeLimit > 0) " / ${formatAttachmentSize(storeLimit)}" else "",
+                                color = G.fg, fontSize = 13.sp
+                            )
+                            if (storeLimit > 0) {
+                                LiquidProgress((u.storageBytes.toFloat() / storeLimit).coerceIn(0f, 1f), indeterminate = false, modifier = Modifier.fillMaxWidth())
+                            }
+                            if (u.limits.uploadBytes > 0) Text("Max file upload: ${formatAttachmentSize(u.limits.uploadBytes)}", color = G.gray, fontSize = 11.5.sp)
+                            if (u.limits.memoContentBytes > 0) Text("Max memo size: ${formatAttachmentSize(u.limits.memoContentBytes)}", color = G.gray, fontSize = 11.5.sp)
+                        }
+                        stats?.let { st ->
+                            Text(
+                                "Top-level memos: ${st.totalMemoCount} · Links: ${st.memoTypeStats.linkCount} · Code: ${st.memoTypeStats.codeCount} · Tasks: ${st.memoTypeStats.todoCount} (${st.memoTypeStats.undoCount} open)",
+                                color = G.fg4, fontSize = 11.5.sp
+                            )
+                        }
+                    }
+                }
+                LiquidSettingsDivider(indented = true)
             }
-            Text(
-                if (autoCacheAllNotes) "Caches all loaded feed/search notes plus opened notes."
-                else "Only notes you open are saved to the offline cache.",
-                color = G.gray,
-                fontSize = 10.sp
+
+            LiquidSettingsRow(
+                icon = Icons.Rounded.UploadFile,
+                iconTint = G.aqua,
+                title = "Import, export & shares",
+                expanded = openSection == "import",
+                onClick = { toggle("import") }
             )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Auto-save unsaved drafts", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Switch(
-                    checked = autoSaveDrafts,
-                    onCheckedChange = onToggleAutoSaveDrafts,
-                    colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow)
+            if (openSection == "import") {
+                LiquidSettingsDivider(indented = true)
+                var shareToken by remember { mutableStateOf("") }
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (online) {
+                            GlassPillButton("Import .zip", { showImportDialog = true }, color = G.yellow, height = 36.dp)
+                        }
+                        GlassPillButton("Export offline .zip", onExportOffline, color = G.aqua, height = 36.dp)
+                    }
+                    if (baseUrl.isNotBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(shareToken, { shareToken = it }, label = { Text("Share token / URL") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
+                            GlassPillButton("Open", { onOpenSharedToken(shareToken.trim()) }, color = G.yellow, enabled = shareToken.isNotBlank(), height = 44.dp)
+                        }
+                    }
+                }
+            }
+
+            if (online) {
+                LiquidSettingsDivider(indented = true)
+                LiquidSettingsRow(
+                    icon = Icons.Rounded.Info,
+                    iconTint = G.fg4,
+                    title = "Server info",
+                    expanded = openSection == "server",
+                    onClick = { toggle("server") }
                 )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GlassPillButton("Clear unmodified cache", onClearUnmodifiedCache, color = G.aqua, height = 34.dp)
-                if (hasSavedDraft) {
-                    GlassPillButton("Discard draft", onDiscardSavedDraft, color = G.red, height = 34.dp)
+                if (openSection == "server") {
+                    LiquidSettingsDivider(indented = true)
+                    var profile by remember { mutableStateOf<InstanceProfile?>(null) }
+                    var err by remember { mutableStateOf("") }
+                    LaunchedEffect(Unit) {
+                        runCatching { profile = api!!.instanceProfile() }.onFailure { err = friendlyMessage(it) }
+                    }
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (err.isNotBlank()) Text(err, color = G.red, fontSize = 12.sp)
+                        Text("Endpoint: $baseUrl", color = G.fg4, fontSize = 12.sp)
+                        profile?.let { p ->
+                            Text("Version: v${p.version} (${p.commit.take(7)})", color = G.fg, fontSize = 13.sp)
+                            Text("Access mode: ${p.accessMode}", color = G.fg4, fontSize = 12.sp)
+                            if (p.instanceUrl.isNotBlank()) Text("Public URL: ${p.instanceUrl}", color = G.fg4, fontSize = 12.sp)
+                            p.admin?.let { adm -> Text("Admin: ${adm.displayName.ifBlank { adm.username }}", color = G.aqua, fontSize = 12.sp) }
+                        }
+                        if (user?.role == "ADMIN") {
+                            Spacer(Modifier.height(4.dp))
+                            GlassPillButton("Instance admin panel", { showAdminDialog = true }, icon = Icons.Rounded.AdminPanelSettings, color = G.yellow)
+                        }
+                    }
                 }
             }
         }
     }
-
-    // 14. Live Updates (SSE & Polling)
-    SettingsPill(
-        icon = Icons.Filled.CloudSync,
-        title = "Live updates",
-        subtitle = if (!sseEnabled) "Off" else if (sseConnected) "SSE live" else "Polling",
-        expanded = openSection == "live",
-        onClick = { toggle("live") }
-    )
-    if (openSection == "live") {
-        Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("SSE live stream (/api/sse)", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Switch(checked = sseEnabled, onCheckedChange = onToggleSse, colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow))
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Polling fallback (30s)", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Switch(checked = pollingFallback, onCheckedChange = onTogglePolling, colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow))
-            }
-            Text(
-                if (sseConnected) "Connected to server SSE stream." else "Using manual refresh" + if (pollingFallback) " + 30s polling." else ".",
-                color = G.gray, fontSize = 11.sp
-            )
-        }
-    }
-
-    // 14. Server Info & Instance Admin
-    if (online) {
-        SettingsPill(
-            icon = Icons.Filled.Info,
-            title = "Server info",
-            expanded = openSection == "server",
-            onClick = { toggle("server") }
-        )
-        if (openSection == "server") {
-            var profile by remember { mutableStateOf<InstanceProfile?>(null) }
-            var err by remember { mutableStateOf("") }
-            LaunchedEffect(Unit) {
-                runCatching { profile = api!!.instanceProfile() }.onFailure { err = friendlyMessage(it) }
-            }
-            Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
-                Text("Endpoint: $baseUrl", color = G.fg4, fontSize = 11.sp)
-                profile?.let { p ->
-                    Text("Version: v${p.version} (${p.commit.take(7)})", color = G.fg, fontSize = 12.sp)
-                    Text("Access mode: ${p.accessMode}", color = G.fg4, fontSize = 11.sp)
-                    if (p.instanceUrl.isNotBlank()) Text("Public URL: ${p.instanceUrl}", color = G.fg4, fontSize = 11.sp)
-                    p.admin?.let { adm -> Text("Admin: ${adm.displayName.ifBlank { adm.username }}", color = G.aqua, fontSize = 11.sp) }
-                }
-                if (user?.role == "ADMIN") {
-                    Spacer(Modifier.height(4.dp))
-                    GlassPillButton("Instance admin panel", { showAdminDialog = true }, icon = Icons.Filled.AdminPanelSettings, color = G.yellow)
-                }
-            }
-        }
-    }
-
-    // 15. Theme, Toolbar Order & Glass Opacity (original Settings)
-    SettingsPill(
-        icon = Icons.Filled.Palette,
-        title = "Theme",
-        subtitle = G.palette.name,
-        expanded = openSection == "theme",
-        onClick = { toggle("theme") }
-    )
-    if (openSection == "theme") {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Themes.all.forEach { theme ->
-                val active = theme.id == G.palette.id
-                Row(
-                    Modifier.clip(Glass.pill)
-                        .background(if (active) G.yellow.copy(alpha = 0.16f) else G.fg.copy(alpha = 0.07f))
-                        .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
-                        .clickable { onTheme(theme) }.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(theme.yellow).border(1.dp, theme.fg.copy(alpha = 0.5f), CircleShape))
-                    Text(" ${theme.name}", color = if (active) G.yellow else G.fg, fontSize = 12.sp, maxLines = 1)
-                }
-            }
-        }
-    }
-
-    SettingsPill(
-        title = "U  Toolbar order",
-        expanded = openSection == "toolbar",
-        onClick = { toggle("toolbar") }
-    )
-    if (openSection == "toolbar") {
-        ToolbarOrderEditor()
-    }
-
-    val percent = (G.glassLevel * 100f).roundToInt()
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Glass opacity", color = G.fg, fontSize = 13.sp, modifier = Modifier.weight(1f))
-            Text(
-                if (percent == (G.GLASS_DEFAULT * 100f).roundToInt()) "$percent% · default" else "$percent%",
-                color = G.yellow,
-                fontSize = 12.sp
-            )
-        }
-        Slider(
-            value = G.glassLevel,
-            onValueChange = { G.glassLevel = it },
-            onValueChangeFinished = { UiPrefs.saveGlass(context, G.glassLevel) },
-            valueRange = 0f..2f,
-            colors = SliderDefaults.colors(
-                thumbColor = G.yellow,
-                activeTrackColor = G.yellow,
-                inactiveTrackColor = G.fg.copy(alpha = 0.18f)
-            )
-        )
-    }
-    SettingsPill(
-        title = "Reset opacity to default (${(G.GLASS_DEFAULT * 100f).roundToInt()}%)",
-        onClick = {
-            G.glassLevel = G.GLASS_DEFAULT
-            UiPrefs.saveGlass(context, G.GLASS_DEFAULT)
-        }
-    )
-    Spacer(Modifier.size(4.dp))
 
     // Dialogs launched from Settings
     if (showTagRulesDialog && api != null && user != null) {
@@ -1139,11 +1416,7 @@ private fun ToolbarOrderEditor() {
         UiPrefs.saveOrder(context, order)
     }
 
-    Column(
-        Modifier.fillMaxWidth()
-            .glass(Glass.card, strength = 0.9f)
-            .padding(6.dp)
-    ) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         ids.toList().forEach { id ->
             val tool = byId[id] ?: return@forEach
             key(id) {
@@ -1188,8 +1461,8 @@ private fun ToolbarOrderEditor() {
                         }
                         .padding(vertical = 3.dp)
                         .clip(ToolRowShape)
-                        .background(if (dragging) G.yellow.copy(alpha = 0.24f) else G.fg.copy(alpha = 0.07f))
-                        .border(1.dp, if (dragging) G.yellow.copy(alpha = 0.8f) else G.fg.copy(alpha = 0.16f), ToolRowShape),
+                        .background(if (dragging) G.yellow.copy(alpha = 0.24f) else G.fg.copy(alpha = 0.06f))
+                        .border(0.75.dp, if (dragging) G.yellow.copy(alpha = 0.8f) else G.fg.copy(alpha = 0.14f), ToolRowShape),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
@@ -1221,10 +1494,10 @@ private fun ToolbarOrderEditor() {
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            if (hidden) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            if (hidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                             contentDescription = if (hidden) "Show ${tool.name}" else "Hide ${tool.name}",
                             tint = if (hidden) G.fg.copy(alpha = 0.4f) else G.yellow,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     Box(
@@ -1236,16 +1509,20 @@ private fun ToolbarOrderEditor() {
                 }
             }
         }
+        Spacer(Modifier.height(4.dp))
+        GlassPillButton(
+            text = "Reset toolbar order",
+            onClick = {
+                ids.clear()
+                ids.addAll(tools.map { it.id })
+                G.toolbarOrder = emptyList()
+                G.hiddenTools = emptySet()
+                UiPrefs.saveOrder(context, emptyList())
+                UiPrefs.saveHidden(context, emptySet())
+            },
+            color = G.fg4,
+            tint = G.bg2,
+            height = 36.dp
+        )
     }
-    SettingsPill(
-        title = "Reset toolbar order",
-        onClick = {
-            ids.clear()
-            ids.addAll(tools.map { it.id })
-            G.toolbarOrder = emptyList()
-            G.hiddenTools = emptySet()
-            UiPrefs.saveOrder(context, emptyList())
-            UiPrefs.saveHidden(context, emptySet())
-        }
-    )
 }

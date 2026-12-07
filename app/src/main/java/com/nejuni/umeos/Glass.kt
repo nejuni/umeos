@@ -1,5 +1,7 @@
 package com.nejuni.umeos
 
+import android.os.Build
+import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,17 +34,6 @@ import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import android.os.Build
-import android.view.WindowManager
-import kotlin.math.abs
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -50,25 +41,47 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import kotlin.math.abs
 
-/** Liquid-glass design tokens, built on the Gruvbox dark palette. */
+/** Liquid-glass design tokens, adapting dynamically to Pure Liquid and every palette in [Themes]. */
 object Glass {
-    val card = RoundedCornerShape(20.dp)
+    val card = RoundedCornerShape(22.dp)
     val small = RoundedCornerShape(14.dp)
-    val bar = RoundedCornerShape(20.dp)
+    val bar = RoundedCornerShape(28.dp)
     val pill = RoundedCornerShape(50)
 
     val edge: Brush
-        get() = Brush.linearGradient(
-            listOf(G.fg.copy(alpha = 0.26f), G.fg.copy(alpha = 0.05f), G.fg.copy(alpha = 0.10f))
-        )
-    val border: BorderStroke get() = BorderStroke(1.dp, edge)
+        get() = if (G.palette.isPureLiquid) {
+            if (G.palette.light) {
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.85f), Color.Black.copy(alpha = 0.08f))
+                )
+            } else {
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.14f))
+                )
+            }
+        } else {
+            Brush.verticalGradient(
+                listOf(G.fg.copy(alpha = 0.28f), G.fg.copy(alpha = 0.05f), G.fg.copy(alpha = 0.12f))
+            )
+        }
+
+    val border: BorderStroke get() = BorderStroke(0.85.dp, edge)
 }
 
 /**
- * Frosted translucent panel: dark tinted base, a soft top-to-bottom sheen,
- * a bright specular rim and a thin highlight along the top edge.
+ * Translucent liquid-glass panel: adaptive tinted base, subtle top-to-bottom sheen,
+ * specular highlight along the top edge, and a luminous rim matched to the active palette.
  */
 fun Modifier.glass(
     shape: Shape = Glass.card,
@@ -76,57 +89,98 @@ fun Modifier.glass(
     strength: Float = 1f
 ): Modifier = glassScaled(shape, tint, strength * G.glassLevel)
 
-private fun Modifier.glassScaled(shape: Shape, tint: Color, strength: Float): Modifier = this
-    .clip(shape)
-    .background(tint.copy(alpha = (0.34f * strength).coerceIn(0f, 1f)))
-    .background(
-        Brush.verticalGradient(
-            listOf(
-                G.sheen.copy(alpha = (0.07f * strength).coerceIn(0f, 1f)),
-                G.sheen.copy(alpha = (0.015f * strength).coerceIn(0f, 1f))
+private fun Modifier.glassScaled(shape: Shape, tint: Color, strength: Float): Modifier {
+    val pure = G.palette.isPureLiquid
+    val light = G.palette.light
+    val fillAlpha = when {
+        pure && light -> (0.72f * strength).coerceIn(0.18f, 0.94f)
+        pure -> (0.58f * strength).coerceIn(0.14f, 0.92f)
+        else -> (0.36f * strength).coerceIn(0.08f, 0.92f)
+    }
+    val topSheenAlpha = when {
+        pure && light -> (0.38f * strength).coerceIn(0f, 0.6f)
+        pure -> (0.10f * strength).coerceIn(0f, 0.25f)
+        else -> (0.08f * strength).coerceIn(0f, 0.25f)
+    }
+    val rimGlowAlpha = when {
+        pure && light -> (0.65f * strength).coerceIn(0f, 0.85f)
+        pure -> (0.34f * strength).coerceIn(0f, 0.55f)
+        else -> (0.24f * strength).coerceIn(0f, 0.45f)
+    }
+    val resolvedTint = if (pure && !light && tint == G.bg1) Color(0xFF1C1C1E) else tint
+
+    return this
+        .clip(shape)
+        .background(resolvedTint.copy(alpha = fillAlpha))
+        .background(
+            Brush.verticalGradient(
+                listOf(
+                    G.sheen.copy(alpha = topSheenAlpha),
+                    Color.Transparent
+                )
             )
         )
-    )
-    .drawBehind {
-        val inset = 18.dp.toPx()
-        if (size.width > inset * 2) {
-            drawLine(
-                brush = Brush.horizontalGradient(
-                    listOf(Color.Transparent, G.sheen.copy(alpha = (0.22f * strength).coerceIn(0f, 1f)), Color.Transparent),
-                    startX = inset, endX = size.width - inset
-                ),
-                start = Offset(inset, 0.75.dp.toPx()),
-                end = Offset(size.width - inset, 0.75.dp.toPx()),
-                strokeWidth = 1.5.dp.toPx()
-            )
+        .drawBehind {
+            val inset = 16.dp.toPx()
+            if (size.width > inset * 2 && rimGlowAlpha > 0.01f) {
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        listOf(Color.Transparent, G.sheen.copy(alpha = rimGlowAlpha), Color.Transparent),
+                        startX = inset,
+                        endX = size.width - inset
+                    ),
+                    start = Offset(inset, 0.75.dp.toPx()),
+                    end = Offset(size.width - inset, 0.75.dp.toPx()),
+                    strokeWidth = 1.25.dp.toPx()
+                )
+            }
         }
-    }
-    .border(1.dp, Glass.edge, shape)
+        .border(0.85.dp, Glass.edge, shape)
+}
 
-/** Full-screen Gruvbox backdrop with soft coloured light blobs for the glass to catch. */
+/** Full-screen backdrop adapted to the active theme: pure OLED gallery field in Pure Liquid, atmospheric light blobs in rich palettes. */
 @Composable
 fun GlassBackdrop(content: @Composable BoxScope.() -> Unit) {
+    val palette = G.palette
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(G.bg0H, G.bg0, G.bg0H)))
+            .background(
+                if (palette.isPureLiquid) Brush.verticalGradient(listOf(palette.bg0H, palette.bg0))
+                else Brush.verticalGradient(listOf(palette.bg0H, palette.bg0, palette.bg0H))
+            )
             .drawBehind {
                 val w = size.width
                 val h = size.height
-                val orbs = listOf(
-                    Triple(G.yellow.copy(alpha = 0.16f), Offset(w * 0.05f, h * 0.10f), w * 0.85f),
-                    Triple(G.aqua.copy(alpha = 0.10f), Offset(w * 1.00f, h * 0.38f), w * 0.80f),
-                    Triple(G.purple.copy(alpha = 0.10f), Offset(w * 0.15f, h * 0.78f), w * 0.85f),
-                    Triple(G.blue.copy(alpha = 0.10f), Offset(w * 0.95f, h * 0.98f), w * 0.75f)
-                )
-                for ((color, center, radius) in orbs) {
+                if (palette.isPureLiquid) {
+                    val softHighlight = if (palette.light) Color.White.copy(alpha = 0.65f) else Color(0xFF1D2432).copy(alpha = 0.22f)
+                    val subtleBlue = palette.blue.copy(alpha = if (palette.light) 0.05f else 0.06f)
                     drawCircle(
-                        brush = Brush.radialGradient(
-                            listOf(color, Color.Transparent), center = center, radius = radius
-                        ),
-                        radius = radius,
-                        center = center
+                        brush = Brush.radialGradient(listOf(softHighlight, Color.Transparent), center = Offset(w * 0.22f, h * 0.14f), radius = w * 0.78f),
+                        radius = w * 0.78f,
+                        center = Offset(w * 0.22f, h * 0.14f)
                     )
+                    drawCircle(
+                        brush = Brush.radialGradient(listOf(subtleBlue, Color.Transparent), center = Offset(w * 0.85f, h * 0.82f), radius = w * 0.72f),
+                        radius = w * 0.72f,
+                        center = Offset(w * 0.85f, h * 0.82f)
+                    )
+                } else {
+                    val orbs = listOf(
+                        Triple(palette.yellow.copy(alpha = 0.16f), Offset(w * 0.05f, h * 0.10f), w * 0.85f),
+                        Triple(palette.aqua.copy(alpha = 0.10f), Offset(w * 1.00f, h * 0.38f), w * 0.80f),
+                        Triple(palette.purple.copy(alpha = 0.10f), Offset(w * 0.15f, h * 0.78f), w * 0.85f),
+                        Triple(palette.blue.copy(alpha = 0.10f), Offset(w * 0.95f, h * 0.98f), w * 0.75f)
+                    )
+                    for ((color, center, radius) in orbs) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(color, Color.Transparent), center = center, radius = radius
+                            ),
+                            radius = radius,
+                            center = center
+                        )
+                    }
                 }
             },
         content = content
@@ -137,10 +191,10 @@ fun GlassBackdrop(content: @Composable BoxScope.() -> Unit) {
 fun glassFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
     focusedTextColor = G.fg,
     unfocusedTextColor = G.fg,
-    focusedContainerColor = G.fg.copy(alpha = 0.08f),
-    unfocusedContainerColor = G.fg.copy(alpha = 0.05f),
-    focusedBorderColor = G.yellow.copy(alpha = 0.85f),
-    unfocusedBorderColor = G.fg.copy(alpha = 0.20f),
+    focusedContainerColor = if (G.palette.isPureLiquid) G.bg1.copy(alpha = 0.85f) else G.fg.copy(alpha = 0.08f),
+    unfocusedContainerColor = if (G.palette.isPureLiquid) G.bg1.copy(alpha = 0.65f) else G.fg.copy(alpha = 0.05f),
+    focusedBorderColor = G.yellow.copy(alpha = 0.90f),
+    unfocusedBorderColor = G.fg.copy(alpha = 0.16f),
     focusedLabelColor = G.yellow,
     unfocusedLabelColor = G.fg4,
     focusedPlaceholderColor = G.gray,
@@ -162,27 +216,26 @@ fun glassButtonColors(): ButtonColors = ButtonDefaults.buttonColors(
 
 @Composable
 fun accentButtonColors(): ButtonColors = ButtonDefaults.buttonColors(
-    containerColor = G.yellow.copy(alpha = 0.92f),
+    containerColor = G.yellow.copy(alpha = 0.94f),
     contentColor = G.onAccent,
     disabledContainerColor = G.fg.copy(alpha = 0.06f),
     disabledContentColor = G.gray
 )
 
-
 /**
- * Makes the dialog window itself part of the glass: a light dim instead of the heavy default scrim,
- * plus a real background blur on Android 12+ (when the device allows cross-window blur).
+ * Makes the dialog window itself part of the glass: a balanced scrim dim plus real background
+ * blur on Android 12+ while keeping dialog text legible over any content behind it.
  */
 @Composable
 private fun DialogWindowGlass() {
     val view = LocalView.current
     SideEffect {
         val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
-        window.setDimAmount(0.66f)
+        window.setDimAmount(0.68f)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
             val attrs = window.attributes
-            attrs.blurBehindRadius = 28
+            attrs.blurBehindRadius = 32
             window.attributes = attrs
         }
     }
@@ -198,11 +251,16 @@ fun GlassDialog(
 ) {
     Dialog(onDismissRequest = onDismissRequest, properties = properties) {
         DialogWindowGlass()
+        val baseColor = if (G.palette.isPureLiquid) {
+            if (G.palette.light) Color(0xFFFFFFFF).copy(alpha = 0.96f) else Color(0xFF1C1C1E).copy(alpha = 0.96f)
+        } else {
+            G.bg0H.copy(alpha = 0.94f)
+        }
         Column(
             modifier.fillMaxWidth()
-                .clip(Glass.card)
-                .background(G.bg0H.copy(alpha = 0.94f))
-                .glass(Glass.card, tint = G.bg1, strength = 1.25f)
+                .clip(RoundedCornerShape(26.dp))
+                .background(baseColor)
+                .glass(RoundedCornerShape(26.dp), tint = G.bg1, strength = 1.15f)
                 .padding(20.dp),
             content = content
         )
@@ -224,6 +282,7 @@ fun GlassPillButton(
     val content = if (enabled) color else color.copy(alpha = 0.4f)
     Row(
         modifier.height(height)
+            .liquidPressScale(enabled = enabled)
             .glass(Glass.pill, tint = tint, strength = 0.85f)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = if (icon != null) 14.dp else 20.dp),

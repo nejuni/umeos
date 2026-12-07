@@ -25,13 +25,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.AudioFile
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.FileUpload
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -152,7 +152,7 @@ fun TransferBar(transfer: Transfer, modifier: Modifier = Modifier) {
     val fraction = if (known) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
     Column(modifier.fillMaxWidth().glass(Glass.card, tint = G.bg1, strength = 1.2f).padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (transfer.upload) Icons.Filled.FileUpload else Icons.Filled.FileDownload, null, tint = G.fg, modifier = Modifier.size(18.dp))
+            Icon(if (transfer.upload) Icons.Rounded.FileUpload else Icons.Rounded.Download, null, tint = G.fg, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(
                 (if (transfer.upload) "Uploading " else "Downloading ") + transfer.title,
@@ -219,12 +219,12 @@ fun AddAttachmentDialog(
     GlassDialog(onDismissRequest = onDismiss) {
         run {
             Text("Add attachment", color = G.fg, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 10.dp, bottom = 8.dp))
-            SheetRow(Icons.Filled.PhotoLibrary, "Photo or video", "Pick from your gallery") {
+            SheetRow(Icons.Rounded.PhotoLibrary, "Photo or video", "Pick from your gallery") {
                 media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             }
-            SheetRow(Icons.Filled.AudioFile, "Audio file", "mp3, m4a, webm, wav…") { docs.launch(arrayOf("audio/*")) }
-            SheetRow(Icons.Filled.Mic, "Record audio", if (onTranscribe != null) "Record or transcribe to text" else "Use the microphone") { recording = true }
-            SheetRow(Icons.Filled.AttachFile, "Any file", "PDF, documents, archives…") { docs.launch(arrayOf("*/*")) }
+            SheetRow(Icons.Rounded.AudioFile, "Audio file", "mp3, m4a, webm, wav…") { docs.launch(arrayOf("audio/*")) }
+            SheetRow(Icons.Rounded.Mic, "Record audio", if (onTranscribe != null) "Record or transcribe to text" else "Use the microphone") { recording = true }
+            SheetRow(Icons.Rounded.AttachFile, "Any file", "PDF, documents, archives…") { docs.launch(arrayOf("*/*")) }
             GlassPillButton("Cancel", onDismiss, color = G.fg, tint = G.bg3, modifier = Modifier.align(Alignment.End))
         }
     }
@@ -343,7 +343,7 @@ private fun RecorderDialog(
                 GlassPillButton("Cancel", onDismiss, color = G.fg, tint = G.bg3, enabled = !transcribing)
                 if (granted && failure == null && !transcribing) {
                     if (onTranscribe != null && onTranscribedText != null) {
-                        GlassPillButton("Transcribe", icon = Icons.Filled.TextFields, color = G.aqua, onClick = {
+                        GlassPillButton("Transcribe", icon = Icons.Rounded.TextFields, color = G.aqua, onClick = {
                             val final = finishRecording() ?: return@GlassPillButton
                             transcribing = true
                             scope.launch {

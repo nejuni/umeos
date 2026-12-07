@@ -1,18 +1,107 @@
 package com.nejuni.umeos
 
+import android.content.Context
+import android.graphics.Typeface
+import android.graphics.fonts.Font as AndroidPlatformFont
+import android.graphics.fonts.FontFamily as AndroidPlatformFontFamily
+import android.graphics.fonts.FontStyle as AndroidPlatformFontStyle
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.AndroidFont
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontLoadingStrategy
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.util.concurrent.ConcurrentHashMap
+
+/** Composite SF Pro variable font family on Android 10+ with safe sans-serif fallback on older APIs. */
+val UmeosFontFamily: FontFamily =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        FontFamily(
+            UmeosSfProFont(FontWeight.Light),
+            UmeosSfProFont(FontWeight.Normal),
+            UmeosSfProFont(FontWeight.Medium),
+            UmeosSfProFont(FontWeight.SemiBold),
+            UmeosSfProFont(FontWeight.Bold),
+            UmeosSfProFont(FontWeight.ExtraBold)
+        )
+    } else {
+        FontFamily.SansSerif
+    }
+
+private class UmeosSfProFont(
+    override val weight: FontWeight,
+    override val style: FontStyle = FontStyle.Normal
+) : AndroidFont(
+    loadingStrategy = FontLoadingStrategy.Blocking,
+    typefaceLoader = UmeosSfProTypefaceLoader,
+    variationSettings = FontVariation.Settings(weight, style)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is UmeosSfProFont) return false
+        return weight == other.weight && style == other.style && variationSettings == other.variationSettings
+    }
+
+    override fun hashCode(): Int {
+        var result = weight.hashCode()
+        result = 31 * result + style.hashCode()
+        result = 31 * result + variationSettings.hashCode()
+        return result
+    }
+}
+
+private object UmeosSfProTypefaceLoader : AndroidFont.TypefaceLoader {
+    private val cache = ConcurrentHashMap<Int, Typeface>()
+
+    override fun loadBlocking(context: Context, font: AndroidFont): Typeface? {
+        val weight = font.weight.weight
+        cache[weight]?.let { return it }
+        val typeface = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            UmeosSfProTypefaceFactory.create(context, weight)
+        } else {
+            Typeface.DEFAULT
+        } ?: return null
+        return cache.putIfAbsent(weight, typeface) ?: typeface
+    }
+
+    override suspend fun awaitLoad(context: Context, font: AndroidFont): Typeface? =
+        loadBlocking(context, font)
+}
+
+@RequiresApi(Build.VERSION_CODES.Q)
+private object UmeosSfProTypefaceFactory {
+    fun create(context: Context, weight: Int): Typeface? = runCatching {
+        val font = AndroidPlatformFont.Builder(context.resources, R.font.sf_pro)
+            .setWeight(weight)
+            .setSlant(AndroidPlatformFontStyle.FONT_SLANT_UPRIGHT)
+            .setFontVariationSettings("'wght' $weight")
+            .build()
+        val family = AndroidPlatformFontFamily.Builder(font).build()
+        Typeface.CustomFallbackBuilder(family)
+            .setSystemFallback("sans-serif")
+            .build()
+    }.getOrElse { Typeface.DEFAULT }
+}
 
 /** One selectable colour theme. `yellow` is the accent colour of the theme. */
 class Palette(
@@ -26,6 +115,22 @@ class Palette(
 ) {
     val onAccent: Color = if (yellow.luminance() > 0.35f) Color(0xFF1B1B1B) else Color.White
     val sheen: Color = if (light) Color.White else fg
+    val isPureLiquid: Boolean get() = id == "pure-liquid" || id == "pure-liquid-light"
+    val switchOnTrack: Color get() = if (isPureLiquid) green else yellow
+    val switchOffTrack: Color
+        get() = when {
+            isPureLiquid && light -> Color(0xFFE5E5EA)
+            isPureLiquid -> Color(0xFF3A3A3D)
+            light -> fg.copy(alpha = 0.16f)
+            else -> fg.copy(alpha = 0.22f)
+        }
+    val dividerInk: Color
+        get() = when {
+            isPureLiquid && light -> Color(0xFFC6C6C8).copy(alpha = 0.55f)
+            isPureLiquid -> Color.White.copy(alpha = 0.12f)
+            else -> fg.copy(alpha = 0.10f)
+        }
+    val titleColor: Color get() = if (isPureLiquid) fg else yellow
 }
 
 private fun c(hex: Long) = Color(0xFF000000L or hex)
@@ -42,6 +147,8 @@ private fun p(
 
 object Themes {
     val all: List<Palette> = listOf(
+        p("pure-liquid", "Pure Liquid", false, 0x000000, 0x000000, 0x1C1C1E, 0x2C2C2E, 0x3A3A3D, 0xFFFFFF, 0x98989D, 0x86868B, 0xFF453A, 0x30D158, 0x0A84FF, 0x0A84FF, 0xBF5AF2, 0x5AC8FA, 0xFF9F0A),
+        p("pure-liquid-light", "Pure Liquid Light", true, 0xF5F5F7, 0xF2F2F7, 0xFFFFFF, 0xE5E5EA, 0xC6C6C8, 0x1D1D1F, 0x6E6E73, 0x86868B, 0xFF3B30, 0x34C759, 0x007AFF, 0x007AFF, 0xAF52DE, 0x32ADE6, 0xFF9500),
         p("gruvbox-dark", "Gruvbox dark", false, 0x1D2021, 0x282828, 0x3C3836, 0x504945, 0x665C54, 0xEBDBB2, 0xA89984, 0x928374, 0xFB4934, 0xB8BB26, 0xFABD2F, 0x83A598, 0xD3869B, 0x8EC07C, 0xFE8019),
         p("gruvbox-light", "Gruvbox light", true, 0xF9F5D7, 0xFBF1C7, 0xEBDBB2, 0xD5C4A1, 0xBDAE93, 0x3C3836, 0x7C6F64, 0x928374, 0x9D0006, 0x79740E, 0xB57614, 0x076678, 0x8F3F71, 0x427B58, 0xAF3A03),
         p("catppuccin-mocha", "Catppuccin mocha", false, 0x11111B, 0x1E1E2E, 0x313244, 0x45475A, 0x585B70, 0xCDD6F4, 0xA6ADC8, 0x7F849C, 0xF38BA8, 0xA6E3A1, 0xCBA6F7, 0x89B4FA, 0xCBA6F7, 0x94E2D5, 0xFAB387),
@@ -63,7 +170,7 @@ object Themes {
         p("white", "White", true, 0xFFFFFF, 0xF7F7F7, 0xEDEDED, 0xDDDDDD, 0xC0C0C0, 0x1F1F1F, 0x555555, 0x888888, 0xC62828, 0x2E7D32, 0x1F6FEB, 0x1F6FEB, 0x7B1FA2, 0x00796B, 0xE65100)
     )
 
-    const val DEFAULT_ID = "rose-pine"
+    const val DEFAULT_ID = "pure-liquid"
 
     val default: Palette get() = all.first { it.id == DEFAULT_ID }
 
@@ -103,11 +210,27 @@ object G {
 }
 
 private val shapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
+    extraSmall = RoundedCornerShape(10.dp),
     small = RoundedCornerShape(14.dp),
     medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(28.dp),
+    large = RoundedCornerShape(26.dp),
     extraLarge = RoundedCornerShape(32.dp)
+)
+
+private val umeosTypography = Typography(
+    displayLarge = TextStyle(fontFamily = UmeosFontFamily, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.5).sp),
+    headlineLarge = TextStyle(fontFamily = UmeosFontFamily, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.5).sp),
+    headlineMedium = TextStyle(fontFamily = UmeosFontFamily, fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 32.sp, letterSpacing = (-0.4).sp),
+    headlineSmall = TextStyle(fontFamily = UmeosFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 26.sp, letterSpacing = (-0.3).sp),
+    titleLarge = TextStyle(fontFamily = UmeosFontFamily, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 25.sp, letterSpacing = (-0.3).sp),
+    titleMedium = TextStyle(fontFamily = UmeosFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp, letterSpacing = (-0.25).sp),
+    titleSmall = TextStyle(fontFamily = UmeosFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = (-0.15).sp),
+    bodyLarge = TextStyle(fontFamily = UmeosFontFamily, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 22.sp),
+    bodyMedium = TextStyle(fontFamily = UmeosFontFamily, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 20.sp),
+    bodySmall = TextStyle(fontFamily = UmeosFontFamily, fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 18.sp),
+    labelLarge = TextStyle(fontFamily = UmeosFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp),
+    labelMedium = TextStyle(fontFamily = UmeosFontFamily, fontWeight = FontWeight.Medium, fontSize = 12.5.sp, lineHeight = 16.sp),
+    labelSmall = TextStyle(fontFamily = UmeosFontFamily, fontWeight = FontWeight.Medium, fontSize = 11.5.sp, lineHeight = 14.sp)
 )
 
 @Composable
@@ -116,15 +239,20 @@ fun GruvboxTheme(content: @Composable () -> Unit) {
     val scheme = remember(p) {
         if (p.light) lightColorScheme(
             primary = p.yellow, onPrimary = p.onAccent, secondary = p.aqua, onSecondary = p.onAccent,
-            background = p.bg0, onBackground = p.fg, surface = p.bg0, onSurface = p.fg,
+            background = p.bg0, onBackground = p.fg, surface = p.bg1, onSurface = p.fg,
             surfaceVariant = p.bg1, onSurfaceVariant = p.fg4, outline = p.bg3, error = p.red,
-            surfaceContainer = p.bg1, surfaceContainerHigh = p.bg1
+            surfaceContainer = p.bg1, surfaceContainerHigh = p.bg2
         ) else darkColorScheme(
             primary = p.yellow, onPrimary = p.onAccent, secondary = p.aqua, onSecondary = p.onAccent,
-            background = p.bg0, onBackground = p.fg, surface = p.bg0, onSurface = p.fg,
+            background = p.bg0, onBackground = p.fg, surface = p.bg1, onSurface = p.fg,
             surfaceVariant = p.bg1, onSurfaceVariant = p.fg4, outline = p.bg3, error = p.red,
-            surfaceContainer = p.bg1, surfaceContainerHigh = p.bg1
+            surfaceContainer = p.bg1, surfaceContainerHigh = p.bg2
         )
     }
-    MaterialTheme(colorScheme = scheme, shapes = shapes, content = content)
+    MaterialTheme(colorScheme = scheme, shapes = shapes, typography = umeosTypography) {
+        CompositionLocalProvider(
+            LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = UmeosFontFamily),
+            content = content
+        )
+    }
 }

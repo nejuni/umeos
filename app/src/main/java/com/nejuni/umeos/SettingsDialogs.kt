@@ -15,13 +15,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -116,10 +116,9 @@ internal fun TagRulesDialog(
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Blur memo content", color = G.fg, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                Switch(
+                LiquidSwitch(
                     checked = blurContent,
-                    onCheckedChange = { blurContent = it },
-                    colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow)
+                    onCheckedChange = { blurContent = it }
                 )
             }
             GlassPillButton("Add / Update rule", {
@@ -156,7 +155,7 @@ internal fun TagRulesDialog(
                             if (meta.blurContent) Text("Blurred", color = G.yellow, fontSize = 11.sp)
                         }
                         IconButton(enabled = !busy, onClick = { persist(rules - key) }) {
-                            Icon(Icons.Filled.Delete, "Delete rule", tint = G.red)
+                            Icon(Icons.Rounded.DeleteOutline, "Delete rule", tint = G.red)
                         }
                     }
                 }
@@ -270,11 +269,11 @@ internal fun AttachmentsBrowserDialog(
                         }
                     }
                     IconButton(onClick = { renamingAtt = att; renameText = att.filename }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.Edit, "Rename", tint = G.fg4, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Edit, "Rename", tint = G.fg4, modifier = Modifier.size(16.dp))
                     }
                     if (att.motionMedia == null) {
                         IconButton(onClick = { replacingAtt = att; replacePicker.launch(arrayOf("*/*")) }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Filled.SwapHoriz, "Replace file", tint = G.yellow, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.SwapHoriz, "Replace file", tint = G.yellow, modifier = Modifier.size(16.dp))
                         }
                     }
                     IconButton(onClick = {
@@ -288,7 +287,7 @@ internal fun AttachmentsBrowserDialog(
                             busy = false
                         }
                     }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.Delete, "Delete", tint = G.red, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.DeleteOutline, "Delete", tint = G.red, modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -426,7 +425,7 @@ internal fun SpaceManagerDialog(
                     OutlinedTextField(newTitle, { newTitle = it }, label = { Text("Space title") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
                 }
                 OutlinedTextField(newDesc, { newDesc = it }, label = { Text("Description") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
-                GlassPillButton("Create space", icon = Icons.Filled.Add, color = G.yellow, enabled = !busy && newTitle.isNotBlank(), onClick = {
+                GlassPillButton("Create space", icon = Icons.Rounded.Add, color = G.yellow, enabled = !busy && newTitle.isNotBlank(), onClick = {
                     scope.launch {
                         busy = true; error = ""
                         runCatching {
@@ -509,7 +508,7 @@ internal fun SpaceManagerDialog(
                                     }.onFailure { error = friendlyMessage(it) }
                                     busy = false
                                 }
-                            }) { Icon(Icons.Filled.Delete, "Remove member", tint = G.red) }
+                            }) { Icon(Icons.Rounded.DeleteOutline, "Remove member", tint = G.red) }
                         }
                     }
                 }
@@ -529,7 +528,7 @@ internal fun SpaceManagerDialog(
                                 }.onFailure { error = friendlyMessage(it) }
                                 busy = false
                             }
-                        }) { Icon(Icons.Filled.PersonAdd, "Invite", tint = G.yellow) }
+                        }) { Icon(Icons.Rounded.PersonAdd, "Invite", tint = G.yellow) }
                     }
                     if (invitations.isNotEmpty()) {
                         Text("Pending invitations", color = G.gray, fontSize = 12.sp)
@@ -546,7 +545,7 @@ internal fun SpaceManagerDialog(
                                             .onFailure { error = friendlyMessage(it) }
                                         busy = false
                                     }
-                                }) { Icon(Icons.Filled.Delete, "Revoke invitation", tint = G.red) }
+                                }) { Icon(Icons.Rounded.DeleteOutline, "Revoke invitation", tint = G.red) }
                             }
                         }
                     }
@@ -633,7 +632,7 @@ internal fun ImportMemosDialog(
             Text("Import Memos archive", color = G.fg, style = MaterialTheme.typography.titleLarge)
             GlassPillButton(
                 if (pickedName.isBlank()) "Choose export .zip" else pickedName,
-                icon = Icons.Filled.UploadFile,
+                icon = Icons.Rounded.UploadFile,
                 color = G.yellow,
                 enabled = !busy,
                 onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
@@ -763,11 +762,11 @@ internal fun InstanceAdminDialog(
             OutlinedTextField(siteTitle, { siteTitle = it }, label = { Text("Instance title") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Disallow password auth", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Switch(checked = disallowPwd, onCheckedChange = { disallowPwd = it }, colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow))
+                LiquidSwitch(checked = disallowPwd, onCheckedChange = { disallowPwd = it })
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Disallow registration", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Switch(checked = disallowReg, onCheckedChange = { disallowReg = it }, colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow))
+                LiquidSwitch(checked = disallowReg, onCheckedChange = { disallowReg = it })
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Week starts:", color = G.fg, fontSize = 12.sp)
@@ -855,7 +854,7 @@ internal fun InstanceAdminDialog(
             Text("Email notifications (SMTP)", color = G.yellow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Enable SMTP email", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Switch(checked = smtpEnabled, onCheckedChange = { smtpEnabled = it }, colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow))
+                LiquidSwitch(checked = smtpEnabled, onCheckedChange = { smtpEnabled = it })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(smtpHost, { smtpHost = it }, label = { Text("SMTP host") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
@@ -914,7 +913,7 @@ internal fun InstanceAdminDialog(
                                 .onFailure { error = friendlyMessage(it) }
                             busy = false
                         }
-                    }) { Icon(Icons.Filled.Delete, "Delete provider", tint = G.red, modifier = Modifier.size(16.dp)) }
+                    }) { Icon(Icons.Rounded.DeleteOutline, "Delete provider", tint = G.red, modifier = Modifier.size(16.dp)) }
                 }
             }
 
@@ -949,7 +948,7 @@ internal fun InstanceAdminDialog(
                         exportUsername = u.username
                         exportUserLauncher.launch("memos-export-${u.username}.zip")
                     }, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Filled.Download, "Export memos .zip", tint = G.aqua, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Download, "Export memos .zip", tint = G.aqua, modifier = Modifier.size(16.dp))
                     }
                     TextButton(onClick = {
                         val nextRole = if (u.role == "ADMIN") "USER" else "ADMIN"
@@ -977,7 +976,7 @@ internal fun InstanceAdminDialog(
                             busy = false
                         }
                     }, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Filled.Delete, "Delete user", tint = G.red, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.DeleteOutline, "Delete user", tint = G.red, modifier = Modifier.size(16.dp))
                     }
                 }
             }
