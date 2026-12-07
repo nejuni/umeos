@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -113,7 +114,7 @@ internal fun Modifier.liquidPressScale(
     enabled: Boolean = true,
     target: Float = 0.94f
 ): Modifier {
-    if (!enabled) return this
+    if (!enabled || !G.allowTouchBounce) return this
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (pressed) target else 1f,
@@ -346,20 +347,25 @@ fun LiquidSwitch(
         } else null
     }
 
-    LaunchedEffect(checked, isDragging) {
+    LaunchedEffect(checked, isDragging, G.animSwitch) {
         if (!isDragging) {
-            if (pendingTargetChecked != null && pendingTargetChecked != checked) {
-                delay(48L)
+            if (!G.animSwitch) {
+                pendingTargetChecked = null
+                fractionAnim.snapTo(if (checked) 1f else 0f)
+            } else {
+                if (pendingTargetChecked != null && pendingTargetChecked != checked) {
+                    delay(48L)
+                }
+                pendingTargetChecked = null
+                fractionAnim.animateTo(if (checked) 1f else 0f, animationSpec = thumbSpring)
             }
-            pendingTargetChecked = null
-            fractionAnim.animateTo(if (checked) 1f else 0f, animationSpec = thumbSpring)
         }
     }
 
-    LaunchedEffect(isDragging) {
+    LaunchedEffect(isDragging, G.animSwitch) {
         if (!isDragging) {
             velocityStretchTarget = 0f
-            overshootAnim.animateTo(0f, stretchSpring)
+            if (!G.animSwitch) overshootAnim.snapTo(0f) else overshootAnim.animateTo(0f, stretchSpring)
             return@LaunchedEffect
         }
         while (isDragging) {
@@ -371,14 +377,15 @@ fun LiquidSwitch(
         }
     }
 
+    val useLens = G.animSwitch && G.allowBlur && G.glassLevel > 0.05f
     val lensProgressState = animateFloatAsState(
-        targetValue = if ((isPressed || isDragging || tapPulseActive) && enabled) 1f else 0f,
-        animationSpec = lensSpring,
+        targetValue = if (useLens && (isPressed || isDragging || tapPulseActive) && enabled) 1f else 0f,
+        animationSpec = if (useLens) lensSpring else snap(),
         label = "liquidSwitchLens"
     )
     val stretchState = animateFloatAsState(
-        targetValue = if (enabled) velocityStretchTarget else 0f,
-        animationSpec = stretchSpring,
+        targetValue = if (G.animSwitch && enabled) velocityStretchTarget else 0f,
+        animationSpec = if (G.animSwitch) stretchSpring else snap(),
         label = "liquidSwitchStretch"
     )
 
@@ -478,7 +485,7 @@ fun LiquidSwitch(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 pendingTargetChecked = targetChecked
                                 currentOnCheckedChange(targetChecked)
-                                if (G.glassLevel > 0.1f) {
+                                if (G.animSwitch && G.allowBlur && G.glassLevel > 0.1f) {
                                     tapPulseJob?.cancel()
                                     tapPulseActive = true
                                     tapPulseJob = scope.launch {
@@ -487,7 +494,8 @@ fun LiquidSwitch(
                                     }
                                 }
                                 scope.launch {
-                                    fractionAnim.animateTo(if (targetChecked) 1f else 0f, animationSpec = thumbSpring)
+                                    if (!G.animSwitch) fractionAnim.snapTo(if (targetChecked) 1f else 0f)
+                                    else fractionAnim.animateTo(if (targetChecked) 1f else 0f, animationSpec = thumbSpring)
                                 }
                             } else {
                                 val finalChecked = fractionAnim.value >= 0.5f
@@ -497,12 +505,14 @@ fun LiquidSwitch(
                                     currentOnCheckedChange(finalChecked)
                                 }
                                 scope.launch {
-                                    fractionAnim.animateTo(if (finalChecked) 1f else 0f, animationSpec = thumbSpring)
+                                    if (!G.animSwitch) fractionAnim.snapTo(if (finalChecked) 1f else 0f)
+                                    else fractionAnim.animateTo(if (finalChecked) 1f else 0f, animationSpec = thumbSpring)
                                 }
                             }
                         } else if (hasDragged) {
                             scope.launch {
-                                fractionAnim.animateTo(if (currentChecked) 1f else 0f, animationSpec = thumbSpring)
+                                if (!G.animSwitch) fractionAnim.snapTo(if (currentChecked) 1f else 0f)
+                                else fractionAnim.animateTo(if (currentChecked) 1f else 0f, animationSpec = thumbSpring)
                             }
                         }
                     } finally {
@@ -530,7 +540,7 @@ fun LiquidSwitch(
         ) {
             val dark = isDarkState.value
             val rtl = isRtlState.value
-            val lp = if (G.glassLevel > 0.05f) lensProgressState.value.coerceIn(0f, 1f) else 0f
+            val lp = if (G.animSwitch && G.allowBlur && G.glassLevel > 0.05f) lensProgressState.value.coerceIn(0f, 1f) else 0f
             val liveThumbFraction = computeSwitchTrackFraction(fractionAnim.value)
             val visualFrac = if (rtl) (1f - liveThumbFraction) else liveThumbFraction
 
@@ -703,14 +713,18 @@ fun LiquidSlider(
     val thumbRestH = with(density) { 22.dp.toPx() }
     val trackH = with(density) { 6.dp.toPx() }
 
+    val allowSliderAnim = G.animTransitions && G.allowTouchBounce
     val lensScale by animateFloatAsState(
-        targetValue = if (pressed || dragging) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 480f),
+        targetValue = if (allowSliderAnim && (pressed || dragging)) 1f else 0f,
+        animationSpec = if (allowSliderAnim) spring(dampingRatio = 0.68f, stiffness = 480f) else snap(),
         label = "sliderLensScale"
     )
     val animatedFrac = remember { Animatable(fraction) }
-    LaunchedEffect(fraction, dragging) {
-        if (!dragging) animatedFrac.animateTo(fraction, spring(dampingRatio = 0.85f, stiffness = 700f))
+    LaunchedEffect(fraction, dragging, G.animTransitions) {
+        if (!dragging) {
+            if (!G.animTransitions) animatedFrac.snapTo(fraction)
+            else animatedFrac.animateTo(fraction, spring(dampingRatio = 0.85f, stiffness = 700f))
+        }
     }
 
     Box(
@@ -890,8 +904,8 @@ fun LiquidCircleButton(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 currentOnClick()
             }
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
+            .pointerInput(enabled, G.allowTouchBounce) {
+                if (!enabled || !G.allowTouchBounce) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     scope.launch(start = CoroutineStart.UNDISPATCHED) { scaleAnim.animateTo(1.12f, springSpec) }
@@ -1040,12 +1054,16 @@ internal fun LiquidSettingsCard(
     }
     val borderColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
 
+    val sheenBrush = remember(palette.id, isDark) {
+        Brush.verticalGradient(listOf(palette.sheen.copy(alpha = if (isDark) 0.045f else 0.18f), Color.Transparent))
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(GroupedCardShape)
             .background(cardBg)
-            .background(Brush.verticalGradient(listOf(palette.sheen.copy(alpha = if (isDark) 0.045f else 0.18f), Color.Transparent)))
+            .background(sheenBrush)
             .border(0.6.dp, borderColor, GroupedCardShape),
         content = content
     )
@@ -1098,10 +1116,10 @@ internal fun LiquidSettingsRow(
                 modifier = Modifier
                     .size(28.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(iconTint.copy(alpha = 0.16f)),
+                    .background(G.badgeBg(iconTint)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+                Icon(icon, contentDescription = null, tint = G.pillText(iconTint, active = true), modifier = Modifier.size(16.dp))
             }
             Spacer(Modifier.width(12.dp))
         }
@@ -1224,14 +1242,19 @@ internal fun LiquidBottomDock(
         palette.isPureLiquid -> Color.White.copy(alpha = (0.86f * G.glassLevel).coerceIn(0.42f, 0.96f))
         else -> palette.bg1.copy(alpha = (0.64f * G.glassLevel).coerceIn(0.28f, 0.94f))
     }
-    val rimBrush = Brush.verticalGradient(
-        if (isDark) listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.16f))
-        else listOf(Color.White, Color.Black.copy(alpha = 0.08f))
-    )
+    val rimBrush = remember(palette.id, isDark) {
+        Brush.verticalGradient(
+            if (isDark) listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.16f))
+            else listOf(Color.White, Color.Black.copy(alpha = 0.08f))
+        )
+    }
+    val dockSheenBrush = remember(palette.id, isDark) {
+        Brush.verticalGradient(listOf(palette.sheen.copy(alpha = if (isDark) 0.10f else 0.35f), Color.Transparent))
+    }
     val lensBg = if (palette.isPureLiquid) {
         if (isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.07f)
     } else {
-        palette.yellow.copy(alpha = 0.16f)
+        G.pillBg(palette.yellow, active = true)
     }
 
     var pillWidthPx by remember { mutableFloatStateOf(0f) }
@@ -1240,9 +1263,10 @@ internal fun LiquidBottomDock(
     val padPx = with(density) { padDp.toPx() }
     val slotWidthPx = ((pillWidthPx - padPx * 2f) / slotCount).coerceAtLeast(1f)
     val slotWidthDp = with(density) { slotWidthPx.toDp() }
+    val targetLensDp = with(density) { (padPx + activeSlot * slotWidthPx).toDp() }
     val lensOffsetDp by animateDpAsState(
-        targetValue = with(density) { (padPx + activeSlot * slotWidthPx).toDp() },
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+        targetValue = targetLensDp,
+        animationSpec = if (G.animDock) spring(dampingRatio = 0.72f, stiffness = 460f) else snap(),
         label = "dockLensOffset"
     )
 
@@ -1270,7 +1294,7 @@ internal fun LiquidBottomDock(
                 )
                 .clip(CircleShape)
                 .background(capsuleBg)
-                .background(Brush.verticalGradient(listOf(palette.sheen.copy(alpha = if (isDark) 0.10f else 0.35f), Color.Transparent)))
+                .background(dockSheenBrush)
                 .border(0.9.dp, rimBrush, CircleShape)
                 .onSizeChanged { pillWidthPx = it.width.toFloat() }
         ) {

@@ -164,16 +164,17 @@ internal fun ConnectScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("Token (PAT)", "Password", "SSO").forEachIndexed { idx, label ->
                     val active = mode == idx
+                    val accent = if (active) G.yellow else G.fg4
                     Box(
                         Modifier.weight(1f)
                             .clip(Glass.pill)
-                            .background(if (active) G.yellow.copy(alpha = 0.20f) else G.fg.copy(alpha = 0.06f))
-                            .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
+                            .background(G.pillBg(accent, active = active))
+                            .border(0.9.dp, G.pillBorder(accent, active = active), Glass.pill)
                             .clickable { mode = idx }
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(label, color = if (active) G.yellow else G.fg4, fontSize = 12.sp)
+                        Text(label, color = if (active) G.pillText(G.yellow, active = true) else G.fg4, fontSize = 12.sp)
                     }
                 }
             }

@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -143,47 +144,53 @@ private fun Modifier.glassScaled(shape: Shape, tint: Color, strength: Float): Mo
 @Composable
 fun GlassBackdrop(content: @Composable BoxScope.() -> Unit) {
     val palette = G.palette
+    val drawOrbs = G.allowBlur && !G.lowRamMode
+    val bgBrush = remember(palette.id) {
+        if (palette.isPureLiquid) Brush.verticalGradient(listOf(palette.bg0H, palette.bg0))
+        else Brush.verticalGradient(listOf(palette.bg0H, palette.bg0, palette.bg0H))
+    }
     Box(
         Modifier
             .fillMaxSize()
-            .background(
-                if (palette.isPureLiquid) Brush.verticalGradient(listOf(palette.bg0H, palette.bg0))
-                else Brush.verticalGradient(listOf(palette.bg0H, palette.bg0, palette.bg0H))
-            )
-            .drawBehind {
-                val w = size.width
-                val h = size.height
-                if (palette.isPureLiquid) {
-                    val softHighlight = if (palette.light) Color.White.copy(alpha = 0.65f) else Color(0xFF1D2432).copy(alpha = 0.22f)
-                    val subtleBlue = palette.blue.copy(alpha = if (palette.light) 0.05f else 0.06f)
-                    drawCircle(
-                        brush = Brush.radialGradient(listOf(softHighlight, Color.Transparent), center = Offset(w * 0.22f, h * 0.14f), radius = w * 0.78f),
-                        radius = w * 0.78f,
-                        center = Offset(w * 0.22f, h * 0.14f)
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(listOf(subtleBlue, Color.Transparent), center = Offset(w * 0.85f, h * 0.82f), radius = w * 0.72f),
-                        radius = w * 0.72f,
-                        center = Offset(w * 0.85f, h * 0.82f)
-                    )
-                } else {
-                    val orbs = listOf(
-                        Triple(palette.yellow.copy(alpha = 0.16f), Offset(w * 0.05f, h * 0.10f), w * 0.85f),
-                        Triple(palette.aqua.copy(alpha = 0.10f), Offset(w * 1.00f, h * 0.38f), w * 0.80f),
-                        Triple(palette.purple.copy(alpha = 0.10f), Offset(w * 0.15f, h * 0.78f), w * 0.85f),
-                        Triple(palette.blue.copy(alpha = 0.10f), Offset(w * 0.95f, h * 0.98f), w * 0.75f)
-                    )
-                    for ((color, center, radius) in orbs) {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                listOf(color, Color.Transparent), center = center, radius = radius
-                            ),
-                            radius = radius,
-                            center = center
-                        )
+            .background(bgBrush)
+            .then(
+                if (drawOrbs) {
+                    Modifier.drawBehind {
+                        val w = size.width
+                        val h = size.height
+                        if (palette.isPureLiquid) {
+                            val softHighlight = if (palette.light) Color.White.copy(alpha = 0.65f) else Color(0xFF1D2432).copy(alpha = 0.22f)
+                            val subtleBlue = palette.blue.copy(alpha = if (palette.light) 0.05f else 0.06f)
+                            drawCircle(
+                                brush = Brush.radialGradient(listOf(softHighlight, Color.Transparent), center = Offset(w * 0.22f, h * 0.14f), radius = w * 0.78f),
+                                radius = w * 0.78f,
+                                center = Offset(w * 0.22f, h * 0.14f)
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(listOf(subtleBlue, Color.Transparent), center = Offset(w * 0.85f, h * 0.82f), radius = w * 0.72f),
+                                radius = w * 0.72f,
+                                center = Offset(w * 0.85f, h * 0.82f)
+                            )
+                        } else {
+                            val orbs = listOf(
+                                Triple(palette.yellow.copy(alpha = 0.16f), Offset(w * 0.05f, h * 0.10f), w * 0.85f),
+                                Triple(palette.aqua.copy(alpha = 0.10f), Offset(w * 1.00f, h * 0.38f), w * 0.80f),
+                                Triple(palette.purple.copy(alpha = 0.10f), Offset(w * 0.15f, h * 0.78f), w * 0.85f),
+                                Triple(palette.blue.copy(alpha = 0.10f), Offset(w * 0.95f, h * 0.98f), w * 0.75f)
+                            )
+                            for ((color, center, radius) in orbs) {
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        listOf(color, Color.Transparent), center = center, radius = radius
+                                    ),
+                                    radius = radius,
+                                    center = center
+                                )
+                            }
+                        }
                     }
-                }
-            },
+                } else Modifier
+            ),
         content = content
     )
 }
@@ -230,14 +237,22 @@ fun accentButtonColors(): ButtonColors = ButtonDefaults.buttonColors(
 @Composable
 private fun DialogWindowGlass() {
     val view = LocalView.current
+    val blurEnabled = G.allowBlur
     SideEffect {
         val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
-        window.setDimAmount(0.68f)
+        window.setDimAmount(if (blurEnabled) 0.68f else 0.76f)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-            val attrs = window.attributes
-            attrs.blurBehindRadius = 32
-            window.attributes = attrs
+            if (blurEnabled) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                val attrs = window.attributes
+                attrs.blurBehindRadius = 32
+                window.attributes = attrs
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                val attrs = window.attributes
+                attrs.blurBehindRadius = 0
+                window.attributes = attrs
+            }
         }
     }
 }
@@ -284,17 +299,17 @@ fun GlassPillButton(
     val isDark = !palette.light
     val isAccentTinted = tint == color && color != G.fg
     val baseFill = when {
-        isAccentTinted -> palette.bg2.copy(alpha = if (isDark) 0.86f else 0.92f)
-        palette.isPureLiquid -> tint.copy(alpha = if (isDark) 0.86f else 0.92f)
+        isAccentTinted -> palette.bg2.copy(alpha = if (isDark) 0.78f else 0.90f)
+        palette.isPureLiquid -> tint.copy(alpha = if (isDark) 0.84f else 0.92f)
         else -> tint.copy(alpha = 0.72f)
     }
-    val tintWash = if (isAccentTinted) tint.copy(alpha = if (enabled) 0.18f else 0.06f) else Color.Transparent
+    val tintWash = if (isAccentTinted) {
+        G.pillBg(tint, active = enabled, enabled = enabled)
+    } else Color.Transparent
     val borderBrush = Brush.verticalGradient(
         if (isAccentTinted) {
-            listOf(
-                tint.copy(alpha = if (enabled) 0.65f else 0.24f),
-                tint.copy(alpha = if (enabled) 0.28f else 0.12f)
-            )
+            val edge = G.pillBorder(tint, active = enabled, enabled = enabled)
+            listOf(edge, edge.copy(alpha = edge.alpha * 0.55f))
         } else {
             listOf(
                 palette.sheen.copy(alpha = if (isDark) 0.28f else 0.75f),
@@ -303,11 +318,9 @@ fun GlassPillButton(
         }
     )
     val content = if (!enabled) {
-        palette.fg4.copy(alpha = 0.65f)
-    } else if (isAccentTinted && isDark) {
-        lerp(color, Color.White, 0.26f)
+        G.pillText(color, active = false, enabled = false)
     } else if (isAccentTinted) {
-        lerp(color, Color.Black, 0.10f)
+        G.pillText(color, active = true, enabled = true)
     } else {
         color
     }
@@ -317,7 +330,7 @@ fun GlassPillButton(
             .clip(Glass.pill)
             .background(baseFill)
             .background(tintWash)
-            .background(Brush.verticalGradient(listOf(palette.sheen.copy(alpha = if (isDark) 0.08f else 0.30f), Color.Transparent)))
+            .background(Brush.verticalGradient(listOf(palette.sheen.copy(alpha = if (isDark) 0.07f else 0.26f), Color.Transparent)))
             .border(0.9.dp, borderBrush, Glass.pill)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = if (icon != null) 14.dp else 20.dp),
@@ -381,14 +394,19 @@ fun SwipeActionPill(
     val width = with(density) { revealedPx.toDp() } - gap
     Box(Modifier.fillMaxSize(), contentAlignment = if (alignEnd) Alignment.CenterEnd else Alignment.CenterStart) {
         if (width > 6.dp) {
+            val actionLabelColor = G.pillText(tint, active = true)
             Box(
-                Modifier.width(width).fillMaxHeight().glass(shape, tint = tint, strength = 1.3f),
+                Modifier.width(width).fillMaxHeight()
+                    .clip(shape)
+                    .background(G.bg0H.copy(alpha = 0.76f))
+                    .background(G.pillBg(tint, active = true))
+                    .border(0.9.dp, G.pillBorder(tint, active = true), shape),
                 contentAlignment = Alignment.Center
             ) {
                 Row(Modifier.wrapContentWidth(unbounded = true), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
+                    Icon(icon, null, tint = actionLabelColor, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(label, color = tint, maxLines = 1, softWrap = false)
+                    Text(label, color = actionLabelColor, maxLines = 1, softWrap = false)
                 }
             }
         }

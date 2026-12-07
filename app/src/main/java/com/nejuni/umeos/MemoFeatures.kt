@@ -102,8 +102,67 @@ internal fun MemoListRow(
             if (memo.parent.isNotBlank()) {
                 Text("↳ Comment on ${memo.parent}", color = G.purple, fontSize = 11.sp, modifier = Modifier.padding(bottom = 2.dp))
             }
-            Box {
-                Column(Modifier.then(if (blurred) Modifier.blur(8.dp) else Modifier)) {
+            if (blurred) {
+                val redactedShape = RoundedCornerShape(14.dp)
+                val coverBg = if (G.palette.isPureLiquid) {
+                    if (G.palette.light) Color.Black.copy(alpha = 0.04f) else Color(0xFF1C1C1E).copy(alpha = 0.85f)
+                } else {
+                    G.bg1.copy(alpha = 0.72f)
+                }
+                val revealText = G.pillText(G.yellow, active = true)
+                Box(
+                    Modifier.fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                        .clip(redactedShape)
+                        .background(coverBg)
+                        .border(0.8.dp, G.fg.copy(alpha = 0.12f), redactedShape)
+                ) {
+                    if (G.allowBlur) {
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .blur(8.dp)
+                        ) {
+                            Text(memo.snippet.ifBlank { memo.content }, color = G.fg.copy(alpha = 0.75f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            if (memo.attachments.any { it.kind() == AttachmentKind.IMAGE } && media != null) {
+                                val imgs = memo.attachments.filter { it.kind() == AttachmentKind.IMAGE }.take(3)
+                                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    imgs.forEach { img ->
+                                        AttachmentThumbnailBox(img, media, Modifier.size(52.dp))
+                                    }
+                                }
+                            }
+                        }
+                        Box(
+                            Modifier.matchParentSize()
+                                .background(G.bg0H.copy(alpha = if (G.palette.light) 0.45f else 0.36f))
+                        )
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Box(Modifier.fillMaxWidth(0.82f).height(11.dp).clip(Glass.pill).background(G.fg.copy(alpha = 0.10f)))
+                            Box(Modifier.fillMaxWidth(0.56f).height(11.dp).clip(Glass.pill).background(G.fg.copy(alpha = 0.07f)))
+                        }
+                    }
+                    Row(
+                        Modifier.align(Alignment.Center)
+                            .padding(vertical = 10.dp)
+                            .clip(Glass.pill)
+                            .background(G.bg0H.copy(alpha = 0.88f))
+                            .background(G.pillBg(G.yellow, active = true))
+                            .border(0.9.dp, G.pillBorder(G.yellow, active = true), Glass.pill)
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Rounded.VisibilityOff, null, tint = revealText, modifier = Modifier.size(15.dp))
+                        Text("Tap to reveal", color = revealText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else {
+                Column {
                     Text(memo.snippet.ifBlank { memo.content }, color = G.fg, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     if (memo.attachments.any { it.kind() == AttachmentKind.IMAGE } && media != null) {
                         val imgs = memo.attachments.filter { it.kind() == AttachmentKind.IMAGE }.take(3)
@@ -112,20 +171,6 @@ internal fun MemoListRow(
                                 AttachmentThumbnailBox(img, media, Modifier.size(52.dp))
                             }
                         }
-                    }
-                }
-                if (blurred) {
-                    Row(
-                        Modifier.align(Alignment.Center)
-                            .clip(Glass.pill)
-                            .background(G.bg0H.copy(alpha = 0.78f))
-                            .border(1.dp, G.yellow.copy(alpha = 0.5f), Glass.pill)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Rounded.VisibilityOff, null, tint = G.yellow, modifier = Modifier.size(14.dp))
-                        Text("Tap to reveal", color = G.yellow, fontSize = 11.sp)
                     }
                 }
             }
@@ -137,16 +182,21 @@ internal fun MemoListRow(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     memo.tags.take(6).forEach { tag ->
-                        val bg = resolveTagMetadata(tag, tagRules)?.backgroundColor?.toComposeColor() ?: G.aqua.copy(alpha = 0.14f)
+                        val customBg = resolveTagMetadata(tag, tagRules)?.backgroundColor?.toComposeColor()
+                        val tagBg = customBg ?: G.pillBg(G.aqua, active = true)
+                        val tagBorder = if (customBg != null) customBg.copy(alpha = 0.65f) else G.pillBorder(G.aqua, active = false)
+                        val tagText = if (customBg != null) G.fg else G.pillText(G.aqua, active = true)
                         Text(
                             "#$tag",
-                            color = G.aqua,
+                            color = tagText,
                             fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
                             modifier = Modifier
                                 .clip(Glass.pill)
-                                .background(bg)
+                                .background(tagBg)
+                                .border(0.7.dp, tagBorder, Glass.pill)
                                 .clickable { onTagClick(tag) }
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
@@ -316,17 +366,19 @@ private fun MetaChip(
     active: Boolean,
     onClick: () -> Unit
 ) {
+    val accent = if (active) G.yellow else G.fg4
+    val fgColor = if (active) G.pillText(G.yellow, active = true) else G.fg
     Row(
         Modifier.clip(Glass.pill)
-            .background(if (active) G.yellow.copy(alpha = 0.16f) else G.fg.copy(alpha = 0.07f))
-            .border(1.dp, if (active) G.yellow.copy(alpha = 0.65f) else G.fg.copy(alpha = 0.14f), Glass.pill)
+            .background(if (active) G.pillBg(G.yellow, active = true) else G.pillBg(G.fg4, active = false))
+            .border(0.9.dp, G.pillBorder(accent, active = active), Glass.pill)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Icon(icon, null, tint = if (active) G.yellow else G.fg4, modifier = Modifier.size(14.dp))
-        Text(label, color = if (active) G.yellow else G.fg, fontSize = 11.sp, maxLines = 1)
+        Icon(icon, null, tint = fgColor, modifier = Modifier.size(14.dp))
+        Text(label, color = fgColor, fontSize = 11.sp, maxLines = 1)
     }
 }
 
@@ -353,24 +405,25 @@ internal fun ReactionsStrip(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         grouped.forEach { (emoji, count, mine) ->
+            val chipTint = if (mine) G.yellow else G.fg4
             Row(
                 Modifier.clip(Glass.pill)
-                    .background(if (mine) G.yellow.copy(alpha = 0.18f) else G.fg.copy(alpha = 0.08f))
-                    .border(1.dp, if (mine) G.yellow else G.fg.copy(alpha = 0.15f), Glass.pill)
+                    .background(G.pillBg(chipTint, active = mine))
+                    .border(0.9.dp, G.pillBorder(chipTint, active = mine), Glass.pill)
                     .clickable(enabled = enabled) { onToggleReaction(emoji) }
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(emoji, fontSize = 14.sp)
-                Text(count.toString(), color = if (mine) G.yellow else G.fg4, fontSize = 12.sp)
+                Text(count.toString(), color = if (mine) G.pillText(G.yellow, active = true) else G.fg4, fontSize = 12.sp)
             }
         }
         if (enabled) {
             Row(
                 Modifier.clip(Glass.pill)
-                    .background(G.fg.copy(alpha = 0.07f))
-                    .border(1.dp, G.fg.copy(alpha = 0.14f), Glass.pill)
+                    .background(G.pillBg(G.fg4, active = false))
+                    .border(0.9.dp, G.pillBorder(G.fg4, active = false), Glass.pill)
                     .clickable { pickerOpen = true }
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -824,14 +877,15 @@ internal fun FilterBuilderDialog(
 
     @Composable
     fun FilterToggle(label: String, checked: Boolean, onToggle: () -> Unit) {
+        val accent = if (checked) G.yellow else G.fg4
         Row(
             Modifier.clip(Glass.pill)
-                .background(if (checked) G.yellow.copy(alpha = 0.18f) else G.fg.copy(alpha = 0.07f))
-                .border(1.dp, if (checked) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
+                .background(G.pillBg(accent, active = checked))
+                .border(0.9.dp, G.pillBorder(accent, active = checked), Glass.pill)
                 .clickable(onClick = onToggle)
                 .padding(horizontal = 10.dp, vertical = 5.dp)
         ) {
-            Text(label, color = if (checked) G.yellow else G.fg, fontSize = 12.sp)
+            Text(label, color = if (checked) G.pillText(G.yellow, active = true) else G.fg, fontSize = 12.sp)
         }
     }
 
@@ -934,17 +988,18 @@ internal fun TagCloudDialog(
             Box(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     tagCounts.entries.sortedByDescending { it.value }.forEach { (tag, count) ->
-                        val bg = resolveTagMetadata(tag, tagRules)?.backgroundColor?.toComposeColor() ?: G.fg.copy(alpha = 0.08f)
+                        val customBg = resolveTagMetadata(tag, tagRules)?.backgroundColor?.toComposeColor()
+                        val bg = customBg ?: G.pillBg(G.fg4, active = false)
                         Row(
                             Modifier.clip(Glass.pill)
                                 .background(bg)
-                                .border(1.dp, G.fg.copy(alpha = 0.14f), Glass.pill)
+                                .border(0.8.dp, if (customBg != null) customBg.copy(alpha = 0.65f) else G.pillBorder(G.fg4, active = false), Glass.pill)
                                 .clickable { onSelectTag(tag); onDismiss() }
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("#$tag", color = G.fg, fontSize = 13.sp)
-                            Text(" $count", color = G.yellow, fontSize = 12.sp)
+                            Text(" $count", color = G.pillText(G.yellow, active = true), fontSize = 12.sp)
                         }
                     }
                 }

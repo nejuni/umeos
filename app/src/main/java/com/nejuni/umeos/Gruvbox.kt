@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.AndroidFont
@@ -201,6 +202,54 @@ object G {
     /** Glass frosting strength. 1f is the original look; the Settings slider scales it from 0 to 2. */
     const val GLASS_DEFAULT = 1f
     var glassLevel by mutableStateOf(GLASS_DEFAULT)
+
+    /** Uniform pill / chip / badge color opacity multiplier. */
+    const val PILL_STRENGTH_DEFAULT = 1f
+    var pillColorStrength by mutableStateOf(PILL_STRENGTH_DEFAULT)
+
+    /** Battery & RAM optimization toggles (Settings -> Disable animations). */
+    var disableAllAnimations by mutableStateOf(false)
+    var disableDockAnimation by mutableStateOf(false)
+    var disableSwitchAnimation by mutableStateOf(false)
+    var disableGlassBlur by mutableStateOf(false)
+    var disableTouchBounce by mutableStateOf(false)
+    var lowRamMode by mutableStateOf(false)
+
+    val animDock: Boolean get() = !disableAllAnimations && !disableDockAnimation
+    val animSwitch: Boolean get() = !disableAllAnimations && !disableSwitchAnimation
+    val animTransitions: Boolean get() = !disableAllAnimations
+    val allowBlur: Boolean get() = !disableGlassBlur
+    val allowTouchBounce: Boolean get() = !disableAllAnimations && !disableTouchBounce
+
+    /** Unified fill alpha/color for pills, chips, and segmented options across the app. */
+    fun pillBg(color: Color, active: Boolean = false, enabled: Boolean = true): Color {
+        val s = pillColorStrength.coerceIn(0.35f, 1.50f)
+        if (!enabled) return bg2.copy(alpha = (0.38f * glassLevel.coerceIn(0.35f, 1.3f)).coerceIn(0.18f, 0.50f))
+        val baseAlpha = if (active) 0.20f else 0.11f
+        return color.copy(alpha = (baseAlpha * s).coerceIn(0.05f, 0.34f))
+    }
+
+    /** Unified stroke border for pills, chips, and badge containers. */
+    fun pillBorder(color: Color, active: Boolean = false, enabled: Boolean = true): Color {
+        val s = pillColorStrength.coerceIn(0.35f, 1.50f)
+        if (!enabled) return fg4.copy(alpha = 0.16f)
+        val baseAlpha = if (active) 0.56f else 0.28f
+        return color.copy(alpha = (baseAlpha * s).coerceIn(0.14f, 0.78f))
+    }
+
+    /** High-contrast foreground label/icon tint matching [pillBg] across light & dark themes. */
+    fun pillText(color: Color, active: Boolean = false, enabled: Boolean = true): Color {
+        if (!enabled) return fg4.copy(alpha = 0.65f)
+        val s = pillColorStrength.coerceIn(0.35f, 1.50f)
+        val lift = ((if (active) 0.28f else 0.18f) + (s - 1f) * 0.14f).coerceIn(0.12f, 0.52f)
+        return lerp(color, fg, if (palette.light) lift + 0.10f else lift)
+    }
+
+    /** Consistent background for icon badges in Settings rows and Action sheets. */
+    fun badgeBg(color: Color): Color {
+        val s = pillColorStrength.coerceIn(0.35f, 1.50f)
+        return color.copy(alpha = (0.17f * s).coerceIn(0.07f, 0.30f))
+    }
 
     /** Saved editor-toolbar order (tool ids). Empty means the default order. */
     var toolbarOrder by mutableStateOf<List<String>>(emptyList())

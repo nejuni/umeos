@@ -54,8 +54,13 @@ internal val apiJson = Json {
     coerceInputValues = true
 }
 
+private val PAT_REGEX = Regex("^memos_pat_[A-Za-z0-9_-]{32,46}$")
+private val HTTP_STATUS_REGEX = Regex("\\(HTTP (\\d{3})\\)")
+private val SAFE_UID_REGEX = Regex("[^A-Za-z0-9_-]")
+private val SAFE_FILENAME_REGEX = Regex("[^A-Za-z0-9._-]")
+
 internal fun isValidPat(s: String): Boolean =
-    Regex("^memos_pat_[A-Za-z0-9_-]{32,46}$").matches(s.trim())
+    PAT_REGEX.matches(s.trim())
 
 internal fun friendlyMessage(e: Throwable): String = when (e) {
     is MemosException -> {
@@ -172,6 +177,11 @@ private class MemosCookieJar(
 internal object ThumbnailCache {
     private val mem = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+
+    fun setLowMemory(low: Boolean) {
+        mem.resize(if (low) 8 * 1024 * 1024 else 24 * 1024 * 1024)
+        if (low) mem.trimToSize(6 * 1024 * 1024)
     }
 
     fun get(key: String): Bitmap? = mem.get(key)
@@ -1249,7 +1259,7 @@ internal class MemosApi(
     }
 
     fun attachmentUid(attachment: Attachment): String =
-        attachment.name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9_-]"), "_")
+        attachment.name.substringAfterLast('/').replace(SAFE_UID_REGEX, "_")
 
     fun attachmentUrl(attachment: Attachment): String =
         attachment.externalLink.takeIf { it.startsWith("https://") || it.startsWith("http://") }
@@ -1303,10 +1313,13 @@ internal class MemosApi(
         if (token.isNotBlank()) mapOf("Authorization" to "Bearer $token", "User-Agent" to userAgent) else emptyMap()
     )
 
-    suspend fun fetchThumbnailBitmap(attachment: Attachment, cacheDir: File, maxEdge: Int = 600): Bitmap? =
-        fetchImageBitmapUrl(thumbnailUrl(attachment), cacheDir, "thumb_${attachmentUid(attachment)}", maxEdge)
+    suspend fun fetchThumbnailBitmap(attachment: Attachment, cacheDir: File, maxEdge: Int = 600): Bitmap? {
+        val edge = if (G.lowRamMode) minOf(maxEdge, 360) else maxEdge
+        return fetchImageBitmapUrl(thumbnailUrl(attachment), cacheDir, "thumb_${attachmentUid(attachment)}", edge)
+    }
 
     suspend fun fetchImageBitmapUrl(url: String, cacheDir: File, cacheKey: String? = null, maxEdge: Int = 1024): Bitmap? = withContext(Dispatchers.IO) {
+        val effectiveMaxEdge = if (G.lowRamMode) minOf(maxEdge, 640) else maxEdge
         if (url.startsWith("data:image/", ignoreCase = true) && url.contains(";base64,")) {
             val key = cacheKey ?: url.hashCode().toUInt().toString()
             ThumbnailCache.get(key)?.let { return@withContext it }
@@ -1321,7 +1334,7 @@ internal class MemosApi(
         ThumbnailCache.get(key)?.let { return@withContext it }
 
         if (!cacheDir.exists()) cacheDir.mkdirs()
-        val diskFile = File(cacheDir, "img_${key.replace(Regex("[^A-Za-z0-9_-]"), "_")}.bin")
+        val diskFile = File(cacheDir, "img_${key.replace(SAFE_UID_REGEX, "_")}.bin")
         if (!diskFile.isFile || diskFile.length() == 0L) {
             val req = Request.Builder().url(resolved)
                 .header("User-Agent", userAgent)
@@ -1335,7 +1348,7 @@ internal class MemosApi(
                 diskFile.writeBytes(bytes)
             }
         }
-        val bmp = decodeScaledBitmap(diskFile, maxEdge)
+        val bmp = decodeScaledBitmap(diskFile, effectiveMaxEdge)
         if (bmp != null) ThumbnailCache.put(key, bmp)
         trimMediaCache(cacheDir)
         bmp
@@ -1543,7 +1556,7 @@ internal fun isServerOfflineFailure(error: Throwable): Boolean {
         if (error.httpCode == 401 || error.grpcCode == 16) return false
         return error.httpCode == 408 || error.httpCode >= 500
     }
-    val status = Regex("\\(HTTP (\\d{3})\\)")
+    val status = HTTP_STATUS_REGEX
         .find(error.message.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
     return status == null || status == 408 || status >= 500
 }
@@ -1570,11 +1583,11 @@ private fun decodeScaledBitmap(file: File, maxEdge: Int): Bitmap? {
 }
 
 internal fun attachmentUidOf(attachment: Attachment): String =
-    attachment.name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9_-]"), "_")
+    attachment.name.substringAfterLast('/').replace(SAFE_UID_REGEX, "_")
 
 internal fun cachedAttachmentFileFor(attachment: Attachment, outputDir: File): File {
     val safeName = attachment.filename.substringAfterLast('/').substringAfterLast('\\')
-        .replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "attachment" }
+        .replace(SAFE_FILENAME_REGEX, "_").ifBlank { "attachment" }
     val uid = attachmentUidOf(attachment).ifBlank { "x" + attachment.filename.hashCode().toUInt() }
     return File(outputDir, "${uid}_$safeName")
 }
@@ -1598,19 +1611,21 @@ internal suspend fun loadOfflineCachedBitmap(
     cacheKey: String? = null,
     maxEdge: Int = 1024
 ): Bitmap? = withContext(Dispatchers.IO) {
+    val effectiveMaxEdge = if (G.lowRamMode) minOf(maxEdge, 640) else maxEdge
     val resolved = resolveMarkdownUrlWithBase(baseUrl, url)
     val key = cacheKey ?: resolved.hashCode().toUInt().toString()
     ThumbnailCache.get(key)?.let { return@withContext it }
-    val diskFile = File(cacheDir, "img_${key.replace(Regex("[^A-Za-z0-9_-]"), "_")}.bin")
+    val diskFile = File(cacheDir, "img_${key.replace(SAFE_UID_REGEX, "_")}.bin")
     if (!diskFile.isFile || diskFile.length() == 0L) return@withContext null
-    decodeScaledBitmap(diskFile, maxEdge)?.also { ThumbnailCache.put(key, it) }
+    decodeScaledBitmap(diskFile, effectiveMaxEdge)?.also { ThumbnailCache.put(key, it) }
 }
 
 internal suspend fun loadOfflineCachedThumbnail(attachment: Attachment, baseUrl: String, cacheDir: File): Bitmap? {
     val uid = attachmentUidOf(attachment)
     val url = attachment.externalLink.takeIf { it.startsWith("https://") || it.startsWith("http://") }
         ?: (baseUrl.trimEnd('/') + "/file/attachments/$uid?thumbnail=true")
-    return loadOfflineCachedBitmap(url, baseUrl, cacheDir, "thumb_$uid", 600)
+    val edge = if (G.lowRamMode) 360 else 600
+    return loadOfflineCachedBitmap(url, baseUrl, cacheDir, "thumb_$uid", edge)
 }
 
 internal fun trimMediaCache(dir: File, maxBytes: Long = 150L * 1024L * 1024L) {

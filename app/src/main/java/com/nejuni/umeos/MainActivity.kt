@@ -13,6 +13,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -184,14 +186,34 @@ private data class OfflineExportIndex(
 )
 
 private val localJson = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
+private val REGEX_SAFE_NOTE_TITLE = Regex("[^A-Za-z0-9._-]+")
+private val REGEX_SAFE_SERVER_NAME = Regex("[^A-Za-z0-9_-]")
+
+private fun writeAtomicText(target: File, content: String, lock: Any) {
+    synchronized(lock) {
+        target.parentFile?.let { if (!it.exists()) it.mkdirs() }
+        val temp = File(target.parentFile, "${target.name}.${UUID.randomUUID()}.tmp")
+        try {
+            temp.writeText(content)
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
+    }
+}
 
 private class OfflineMemoStore(context: Context) {
     private val directory = File(context.filesDir, "pending_memos")
+    private val ioLock = Any()
 
     suspend fun all(): List<OfflineMemoRecord> = withContext(Dispatchers.IO) {
-        val records = directory.listFiles { file -> file.extension == "json" }
-            .orEmpty().mapNotNull { file -> runCatching { localJson.decodeFromString<OfflineMemoRecord>(file.readText()) }.getOrNull() }
-            .sortedBy { it.savedAt }
+        val records = synchronized(ioLock) {
+            directory.listFiles { file -> file.extension == "json" }
+                .orEmpty().mapNotNull { file -> runCatching { localJson.decodeFromString<OfflineMemoRecord>(file.readText()) }.getOrNull() }
+                .sortedBy { it.savedAt }
+        }
         records.map { record ->
             if (!record.neverSync && record.content.toByteArray(Charsets.UTF_8).size >= MAX_REMOTE_NOTE_BYTES) {
                 put(record.content, record.targetName, record.id, neverSync = true, createdAt = record.createdAt, visibility = record.visibility, space = record.space)
@@ -214,7 +236,10 @@ private class OfflineMemoStore(context: Context) {
         if (!directory.exists() && !directory.mkdirs()) error("Cannot create private offline notes folder")
         val permanentLocal = neverSync || content.toByteArray(Charsets.UTF_8).size >= MAX_REMOTE_NOTE_BYTES
         val recordId = id ?: UUID.randomUUID().toString()
-        val previous = runCatching { localJson.decodeFromString<OfflineMemoRecord>(File(directory, "$recordId.json").readText()) }.getOrNull()
+        val file = File(directory, "$recordId.json")
+        val previous = synchronized(ioLock) {
+            runCatching { localJson.decodeFromString<OfflineMemoRecord>(file.readText()) }.getOrNull()
+        }
         val record = OfflineMemoRecord(
             id = recordId,
             content = content,
@@ -226,18 +251,12 @@ private class OfflineMemoStore(context: Context) {
             space = space,
             pinned = pinned
         )
-        val file = File(directory, "${record.id}.json")
-        val temp = File(directory, "${record.id}.tmp")
-        temp.writeText(localJson.encodeToString(record))
-        if (!temp.renameTo(file)) {
-            temp.copyTo(file, overwrite = true)
-            temp.delete()
-        }
+        writeAtomicText(file, localJson.encodeToString(record), ioLock)
         record
     }
 
     suspend fun remove(id: String) = withContext(Dispatchers.IO) {
-        File(directory, "$id.json").delete()
+        synchronized(ioLock) { File(directory, "$id.json").delete() }
         Unit
     }
 
@@ -248,7 +267,7 @@ private class OfflineMemoStore(context: Context) {
         ZipOutputStream(output.buffered()).use { zip ->
             val index = records.mapIndexed { position, record ->
                 val title = record.content.lineSequence().firstOrNull { it.isNotBlank() }
-                    .orEmpty().take(40).replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_').ifBlank { "note" }
+                    .orEmpty().take(40).replace(REGEX_SAFE_NOTE_TITLE, "_").trim('_').ifBlank { "note" }
                 val filename = "notes/%04d_%s_%s.md".format(position + 1, title, record.id.take(8))
                 zip.putNextEntry(ZipEntry(filename))
                 zip.write(record.content.toByteArray(Charsets.UTF_8))
@@ -264,20 +283,21 @@ private class OfflineMemoStore(context: Context) {
 
 private class PrivateFeatureIndex(context: Context) {
     private val file = File(context.filesDir, "memo_features.json")
-    fun read(): PrivateFeatureIndexData = runCatching {
-        val stored = localJson.decodeFromString<StoredFeatureIndex>(file.readText())
-        PrivateFeatureIndexData(stored.createdAtByMemo, stored.tagCounts)
-    }.getOrDefault(PrivateFeatureIndexData())
+    private val ioLock = Any()
+
+    fun read(): PrivateFeatureIndexData = synchronized(ioLock) {
+        runCatching {
+            val stored = localJson.decodeFromString<StoredFeatureIndex>(file.readText())
+            PrivateFeatureIndexData(stored.createdAtByMemo, stored.tagCounts)
+        }.getOrDefault(PrivateFeatureIndexData())
+    }
 
     suspend fun save(memos: List<Memo>, tags: Map<String, Int>? = null) = withContext(Dispatchers.IO) {
         val prior = read()
         val times = memos.asSequence().filter { !it.offlineOnly && it.name.isNotBlank() && it.createTime.isNotBlank() }
             .associate { it.name to it.createTime }
         val value = StoredFeatureIndex(times, tags ?: prior.tagCounts)
-        if (!file.parentFile!!.exists()) file.parentFile!!.mkdirs()
-        val temp = File(file.parentFile, "${file.name}.tmp")
-        temp.writeText(localJson.encodeToString(value))
-        if (!temp.renameTo(file)) { temp.copyTo(file, overwrite = true); temp.delete() }
+        writeAtomicText(file, localJson.encodeToString(value), ioLock)
     }
 }
 
@@ -353,61 +373,65 @@ private fun CachedMemoRecord.toMemo(): Memo = Memo(
 /** Stores opened (or browsed) server memos in app-private filesDir/cached_memos for offline access and safe sync. */
 private class CachedMemoStore(context: Context) {
     private val directory = File(context.filesDir, "cached_memos")
+    private val ioLock = Any()
+
     private fun fileFor(serverName: String) =
-        File(directory, serverName.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json")
+        File(directory, serverName.replace(REGEX_SAFE_SERVER_NAME, "_") + ".json")
 
     private fun writeRecord(record: CachedMemoRecord) {
         if (!directory.exists() && !directory.mkdirs()) error("Cannot create cached memos folder")
-        val file = fileFor(record.serverName)
-        val temp = File(directory, "${file.name}.tmp")
-        temp.writeText(localJson.encodeToString(record))
-        if (!temp.renameTo(file)) {
-            temp.copyTo(file, overwrite = true)
-            temp.delete()
-        }
+        writeAtomicText(fileFor(record.serverName), localJson.encodeToString(record), ioLock)
+    }
+
+    private fun findLocked(serverName: String): CachedMemoRecord? {
+        val f = fileFor(serverName)
+        if (!f.isFile) return null
+        return runCatching { localJson.decodeFromString<CachedMemoRecord>(f.readText()) }.getOrNull()
     }
 
     suspend fun all(): List<CachedMemoRecord> = withContext(Dispatchers.IO) {
-        directory.listFiles { file -> file.extension == "json" }.orEmpty()
-            .mapNotNull { file -> runCatching { localJson.decodeFromString<CachedMemoRecord>(file.readText()) }.getOrNull() }
-            .sortedByDescending { it.createTime.ifBlank { it.cachedAt.toString() } }
+        synchronized(ioLock) {
+            directory.listFiles { file -> file.extension == "json" }.orEmpty()
+                .mapNotNull { file -> runCatching { localJson.decodeFromString<CachedMemoRecord>(file.readText()) }.getOrNull() }
+                .sortedByDescending { it.createTime.ifBlank { it.cachedAt.toString() } }
+        }
     }
 
     suspend fun find(serverName: String): CachedMemoRecord? = withContext(Dispatchers.IO) {
-        val f = fileFor(serverName)
-        if (!f.isFile) return@withContext null
-        runCatching { localJson.decodeFromString<CachedMemoRecord>(f.readText()) }.getOrNull()
+        synchronized(ioLock) { findLocked(serverName) }
     }
 
     suspend fun upsertFromServer(memo: Memo) = withContext(Dispatchers.IO) {
         if (!memo.name.startsWith("memos/") || memo.offlineOnly) return@withContext
-        val existing = find(memo.name)
-        if (existing != null && (existing.dirty || existing.syncConflict)) return@withContext
-        writeRecord(
-            CachedMemoRecord(
-                serverName = memo.name,
-                content = memo.content,
-                snippet = memo.snippet,
-                visibility = memo.visibility,
-                state = memo.state,
-                space = memo.space,
-                serverPinned = memo.pinned,
-                offlinePinned = null,
-                location = memo.location,
-                tags = memo.tags,
-                property = memo.property,
-                attachments = memo.attachments,
-                relations = memo.relations,
-                reactions = memo.reactions,
-                parent = memo.parent,
-                commentCount = memo.commentCount,
-                createTime = memo.createTime,
-                baseUpdateTime = memo.updateTime,
-                dirty = false,
-                syncConflict = false,
-                cachedAt = System.currentTimeMillis()
+        synchronized(ioLock) {
+            val existing = findLocked(memo.name)
+            if (existing != null && (existing.dirty || existing.syncConflict)) return@withContext
+            writeRecord(
+                CachedMemoRecord(
+                    serverName = memo.name,
+                    content = memo.content,
+                    snippet = memo.snippet,
+                    visibility = memo.visibility,
+                    state = memo.state,
+                    space = memo.space,
+                    serverPinned = memo.pinned,
+                    offlinePinned = null,
+                    location = memo.location,
+                    tags = memo.tags,
+                    property = memo.property,
+                    attachments = memo.attachments,
+                    relations = memo.relations,
+                    reactions = memo.reactions,
+                    parent = memo.parent,
+                    commentCount = memo.commentCount,
+                    createTime = memo.createTime,
+                    baseUpdateTime = memo.updateTime,
+                    dirty = false,
+                    syncConflict = false,
+                    cachedAt = System.currentTimeMillis()
+                )
             )
-        )
+        }
     }
 
     suspend fun upsertAllFromServer(list: List<Memo>) = withContext(Dispatchers.IO) {
@@ -421,107 +445,121 @@ private class CachedMemoStore(context: Context) {
         space: String?,
         location: MemoLocation?
     ): CachedMemoRecord = withContext(Dispatchers.IO) {
-        val existing = find(memo.name)
-        val rec = (existing ?: CachedMemoRecord(
-            serverName = memo.name,
-            content = memo.content,
-            snippet = memo.snippet,
-            visibility = memo.visibility,
-            state = memo.state,
-            space = memo.space,
-            serverPinned = memo.pinned,
-            location = memo.location,
-            tags = memo.tags,
-            property = memo.property,
-            attachments = memo.attachments,
-            relations = memo.relations,
-            reactions = memo.reactions,
-            parent = memo.parent,
-            commentCount = memo.commentCount,
-            createTime = memo.createTime,
-            baseUpdateTime = memo.updateTime
-        )).copy(
-            content = content,
-            snippet = content.lineSequence().firstOrNull { it.isNotBlank() }?.take(240).orEmpty(),
-            visibility = visibility,
-            space = space,
-            location = location,
-            tags = extractInlineTags(content).toList(),
-            dirty = true,
-            cachedAt = System.currentTimeMillis()
-        )
-        writeRecord(rec)
-        rec
+        synchronized(ioLock) {
+            val existing = findLocked(memo.name)
+            val rec = (existing ?: CachedMemoRecord(
+                serverName = memo.name,
+                content = memo.content,
+                snippet = memo.snippet,
+                visibility = memo.visibility,
+                state = memo.state,
+                space = memo.space,
+                serverPinned = memo.pinned,
+                location = memo.location,
+                tags = memo.tags,
+                property = memo.property,
+                attachments = memo.attachments,
+                relations = memo.relations,
+                reactions = memo.reactions,
+                parent = memo.parent,
+                commentCount = memo.commentCount,
+                createTime = memo.createTime,
+                baseUpdateTime = memo.updateTime
+            )).copy(
+                content = content,
+                snippet = content.lineSequence().firstOrNull { it.isNotBlank() }?.take(240).orEmpty(),
+                visibility = visibility,
+                space = space,
+                location = location,
+                tags = extractInlineTags(content).toList(),
+                dirty = true,
+                cachedAt = System.currentTimeMillis()
+            )
+            writeRecord(rec)
+            rec
+        }
     }
 
     suspend fun toggleOfflinePin(memo: Memo): CachedMemoRecord? = withContext(Dispatchers.IO) {
         if (!memo.name.startsWith("memos/")) return@withContext null
-        val existing = find(memo.name) ?: CachedMemoRecord(
-            serverName = memo.name,
-            content = memo.content,
-            snippet = memo.snippet,
-            visibility = memo.visibility,
-            state = memo.state,
-            space = memo.space,
-            serverPinned = memo.pinned,
-            location = memo.location,
-            tags = memo.tags,
-            property = memo.property,
-            attachments = memo.attachments,
-            relations = memo.relations,
-            reactions = memo.reactions,
-            parent = memo.parent,
-            commentCount = memo.commentCount,
-            createTime = memo.createTime,
-            baseUpdateTime = memo.updateTime
-        )
-        val curPinned = existing.offlinePinned ?: existing.serverPinned
-        val updated = existing.copy(offlinePinned = !curPinned)
-        writeRecord(updated)
-        updated
+        synchronized(ioLock) {
+            val existing = findLocked(memo.name) ?: CachedMemoRecord(
+                serverName = memo.name,
+                content = memo.content,
+                snippet = memo.snippet,
+                visibility = memo.visibility,
+                state = memo.state,
+                space = memo.space,
+                serverPinned = memo.pinned,
+                location = memo.location,
+                tags = memo.tags,
+                property = memo.property,
+                attachments = memo.attachments,
+                relations = memo.relations,
+                reactions = memo.reactions,
+                parent = memo.parent,
+                commentCount = memo.commentCount,
+                createTime = memo.createTime,
+                baseUpdateTime = memo.updateTime
+            )
+            val curPinned = existing.offlinePinned ?: existing.serverPinned
+            val updated = existing.copy(offlinePinned = !curPinned)
+            writeRecord(updated)
+            updated
+        }
     }
 
     suspend fun clearAllOfflinePins() = withContext(Dispatchers.IO) {
-        for (rec in all()) {
-            if (rec.offlinePinned != null) {
-                writeRecord(rec.copy(offlinePinned = null))
-            }
+        synchronized(ioLock) {
+            directory.listFiles { file -> file.extension == "json" }.orEmpty()
+                .mapNotNull { file -> runCatching { localJson.decodeFromString<CachedMemoRecord>(file.readText()) }.getOrNull() }
+                .forEach { rec ->
+                    if (rec.offlinePinned != null) writeRecord(rec.copy(offlinePinned = null))
+                }
         }
     }
 
     suspend fun markConflict(serverName: String, serverContent: String, serverUpdateTime: String) = withContext(Dispatchers.IO) {
-        val existing = find(serverName) ?: return@withContext
-        writeRecord(
-            existing.copy(
-                dirty = false,
-                syncConflict = true,
-                conflictServerContent = serverContent,
-                conflictServerUpdateTime = serverUpdateTime
+        synchronized(ioLock) {
+            val existing = findLocked(serverName) ?: return@withContext
+            writeRecord(
+                existing.copy(
+                    dirty = false,
+                    syncConflict = true,
+                    conflictServerContent = serverContent,
+                    conflictServerUpdateTime = serverUpdateTime
+                )
             )
-        )
+        }
     }
 
     suspend fun replaceResolved(memo: Memo) = withContext(Dispatchers.IO) {
-        val f = fileFor(memo.name)
-        if (f.exists()) f.delete()
+        synchronized(ioLock) {
+            val f = fileFor(memo.name)
+            if (f.exists()) f.delete()
+        }
         upsertFromServer(memo.copy(offlineOnly = false))
     }
 
     suspend fun remove(serverName: String) = withContext(Dispatchers.IO) {
-        fileFor(serverName).delete()
+        synchronized(ioLock) { fileFor(serverName).delete() }
         Unit
     }
 
     suspend fun clearUnmodified() = withContext(Dispatchers.IO) {
-        for (rec in all()) {
-            if (!rec.dirty && !rec.syncConflict) {
-                fileFor(rec.serverName).delete()
-            }
+        synchronized(ioLock) {
+            directory.listFiles { file -> file.extension == "json" }.orEmpty()
+                .mapNotNull { file -> runCatching { localJson.decodeFromString<CachedMemoRecord>(file.readText()) }.getOrNull() }
+                .forEach { rec ->
+                    if (!rec.dirty && !rec.syncConflict) fileFor(rec.serverName).delete()
+                }
         }
     }
 
     suspend fun sizeBytes(): Long = withContext(Dispatchers.IO) {
-        directory.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+        synchronized(ioLock) {
+            directory.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+        }
     }
 }
 
@@ -540,25 +578,22 @@ private data class DraftRecord(
 
 private class DraftStore(context: Context) {
     private val file = File(context.filesDir, "editor_draft.json")
+    private val ioLock = Any()
 
-    fun read(): DraftRecord? = runCatching {
-        if (!file.isFile) null else localJson.decodeFromString<DraftRecord>(file.readText())
-    }.getOrNull()
+    fun read(): DraftRecord? = synchronized(ioLock) {
+        runCatching {
+            if (!file.isFile) null else localJson.decodeFromString<DraftRecord>(file.readText())
+        }.getOrNull()
+    }
 
     fun save(record: DraftRecord) {
         runCatching {
-            file.parentFile?.mkdirs()
-            val temp = File(file.parentFile, "${file.name}.tmp")
-            temp.writeText(localJson.encodeToString(record))
-            if (!temp.renameTo(file)) {
-                temp.copyTo(file, overwrite = true)
-                temp.delete()
-            }
+            writeAtomicText(file, localJson.encodeToString(record), ioLock)
         }
     }
 
     fun clear() {
-        runCatching { file.delete() }
+        runCatching { synchronized(ioLock) { file.delete() } }
     }
 }
 
@@ -912,6 +947,17 @@ private fun MemosApp(
                 runCatching { offlineStore.exportTo(context, uri) }
                     .onSuccess { Toast.makeText(context, "Offline notes exported", Toast.LENGTH_SHORT).show() }
                     .onFailure { Toast.makeText(context, "Export failed: ${it.message ?: "could not write ZIP"}", Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+    val exportServerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val clientApi = api
+        val currentUser = user
+        if (uri != null && clientApi != null && currentUser != null && !localMode) {
+            scope.launch {
+                runCatching { clientApi.exportUserMemosZip(context, currentUser.username, uri) }
+                    .onSuccess { Toast.makeText(context, "Server notes exported", Toast.LENGTH_SHORT).show() }
+                    .onFailure { Toast.makeText(context, "Server export failed: ${friendlyMessage(it)}", Toast.LENGTH_LONG).show() }
             }
         }
     }
@@ -1940,6 +1986,7 @@ private fun MemosApp(
                     tagCounts = tagCounts,
                     createdAtByMemo = createdAtByMemo,
                     onExport = { exportLauncher.launch("umeos-offline-notes.zip") },
+                    onExportServer = { exportServerLauncher.launch("umeos-server-notes.zip") },
                     onNew = {
                         val defaultVis = generalSetting.memoVisibility.ifBlank { "PRIVATE" }
                         val defaultSpace = activeSpaceFilter?.takeIf { it.startsWith("spaces/") }
@@ -2207,6 +2254,7 @@ private fun MemoListScreen(
     onlineSearchBusy: Boolean,
     onlineSearchError: String,
     onExport: () -> Unit,
+    onExportServer: () -> Unit = {},
     onSearchQuery: (String) -> Unit,
     tagCounts: Map<String, Int>,
     createdAtByMemo: Map<String, String>,
@@ -2233,7 +2281,11 @@ private fun MemoListScreen(
     val focusManager = LocalFocusManager.current
     val searchScope = rememberCoroutineScope()
 
-    val filteredMemos = remember(memos, searchQuery, onlineSearchResults, selectedDate, createdAtByMemo) {
+    val tagSearchRegex = remember(searchQuery) {
+        val tag = searchQuery.trim().takeIf { it.startsWith('#') }?.drop(1)?.trim()
+        if (!tag.isNullOrBlank()) Regex("(?<![\\w])#${Regex.escape(tag)}(?![\\w])", RegexOption.IGNORE_CASE) else null
+    }
+    val filteredMemos = remember(memos, searchQuery, tagSearchRegex, onlineSearchResults, selectedDate, createdAtByMemo) {
         val query = searchQuery.trim()
         val dirtyMemos = memos.filter { it.offlineOnly }
         val candidates = (dirtyMemos + onlineSearchResults.orEmpty() + memos).distinctBy {
@@ -2242,8 +2294,8 @@ private fun MemoListScreen(
         candidates.filter { memo ->
             val matchesText = if (query.isEmpty()) true else {
                 val tag = query.takeIf { it.startsWith('#') }?.drop(1)?.trim()
-                if (!tag.isNullOrBlank()) {
-                    Regex("(?<![\\w])#${Regex.escape(tag)}(?![\\w])", RegexOption.IGNORE_CASE).containsMatchIn(memo.content) ||
+                if (!tag.isNullOrBlank() && tagSearchRegex != null) {
+                    tagSearchRegex.containsMatchIn(memo.content) ||
                         memo.tags.any { it.equals(tag, ignoreCase = true) || it.startsWith("$tag/", ignoreCase = true) }
                 } else memo.content.contains(query, ignoreCase = true) || memo.snippet.contains(query, ignoreCase = true)
             }
@@ -2325,6 +2377,7 @@ private fun MemoListScreen(
                         onOpenMemoName = { name -> onOpenMemoName(name); searchScope.launch { drawerState.close() } },
                         onOpenSharedToken = { tok -> onOpenSharedToken(tok); searchScope.launch { drawerState.close() } },
                         onExportOffline = onExport,
+                        onExportServer = onExportServer,
                         onRefreshAll = onRefresh,
                         onToggleSse = onToggleSse,
                         onTogglePolling = onTogglePolling,
@@ -2461,7 +2514,11 @@ private fun MemoListScreen(
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = G.yellow, trackColor = G.fg.copy(alpha = 0.12f))
                 Spacer(Modifier.height(10.dp))
                 LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(0.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
-                    items(filteredMemos, key = { if (it.offlineOnly) "offline:${it.offlineId ?: it.name}" else "server:${it.name}" }) { memo ->
+                    items(
+                        filteredMemos,
+                        key = { if (it.offlineOnly) "offline:${it.offlineId ?: it.name}" else "server:${it.name}" },
+                        contentType = { "memo" }
+                    ) { memo ->
                         val currentMemo by rememberUpdatedState(memo)
                         val currentTogglePin by rememberUpdatedState(onTogglePin)
                         val isPinned = memo.pinned
@@ -2471,7 +2528,11 @@ private fun MemoListScreen(
                             false
                         })
                         val swiping = dismissState.dismissDirection != SwipeToDismissBoxValue.Settled
-                        val swipeInset by animateDpAsState(if (swiping) 18.dp else 0.dp, label = "swipeInset")
+                        val swipeInset by animateDpAsState(
+                            targetValue = if (swiping) 18.dp else 0.dp,
+                            animationSpec = if (G.animTransitions) spring() else snap(),
+                            label = "swipeInset"
+                        )
                         SwipeToDismissBox(
                             state = dismissState,
                             enableDismissFromStartToEnd = true,
@@ -2526,7 +2587,9 @@ private fun MemoListScreen(
                     }
                     if (selectedDate != null) selectedDate = null
                     if (activeCelFilter.isNotBlank()) onApplyCelFilter("", "")
-                    searchScope.launch { listState.animateScrollToItem(0) }
+                    searchScope.launch {
+                        if (G.animTransitions) listState.animateScrollToItem(0) else listState.scrollToItem(0)
+                    }
                 },
                 onFilterOrExport = {
                     if (offlineMode) onExport() else filterDialogOpen = true
@@ -2596,6 +2659,7 @@ private fun MemoListScreen(
             onOpenMemoName = { name -> onOpenMemoName(name); settingsSheetOpen = false },
             onOpenSharedToken = { tok -> onOpenSharedToken(tok); settingsSheetOpen = false },
             onExportOffline = onExport,
+            onExportServer = onExportServer,
             onRefreshAll = onRefresh,
             onToggleSse = onToggleSse,
             onTogglePolling = onTogglePolling,
@@ -2718,6 +2782,7 @@ private fun CalendarTagSidebar(
     onOpenMemoName: (String) -> Unit,
     onOpenSharedToken: (String) -> Unit,
     onExportOffline: () -> Unit,
+    onExportServer: () -> Unit = {},
     onRefreshAll: () -> Unit,
     onToggleSse: (Boolean) -> Unit,
     onTogglePolling: (Boolean) -> Unit,
@@ -2780,6 +2845,7 @@ private fun CalendarTagSidebar(
                 onOpenMemoName = onOpenMemoName,
                 onOpenSharedToken = onOpenSharedToken,
                 onExportOffline = onExportOffline,
+                onExportServer = onExportServer,
                 onRefreshAll = onRefreshAll,
                 onToggleSse = onToggleSse,
                 onTogglePolling = onTogglePolling,
@@ -2797,14 +2863,15 @@ private fun CalendarTagSidebar(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     @Composable
                     fun ScopePill(label: String, active: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+                        val accent = if (active) G.yellow else G.fg4
                         Box(
                             modifier.clip(Glass.pill)
-                                .background(if (active) G.yellow.copy(alpha = 0.18f) else G.fg.copy(alpha = 0.07f))
-                                .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
+                                .background(G.pillBg(accent, active = active))
+                                .border(0.9.dp, G.pillBorder(accent, active = active), Glass.pill)
                                 .clickable(onClick = onClick)
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                             contentAlignment = Alignment.Center
-                        ) { Text(label, color = if (active) G.yellow else G.fg, fontSize = 11.sp, maxLines = 1) }
+                        ) { Text(label, color = if (active) G.pillText(G.yellow, active = true) else G.fg, fontSize = 11.sp, maxLines = 1) }
                     }
                     ScopePill("Active", archiveState == "NORMAL", { onSelectArchive("NORMAL") }, Modifier.weight(1f))
                     ScopePill("Archived", archiveState == "ARCHIVED", { onSelectArchive("ARCHIVED") }, Modifier.weight(1f))
@@ -2838,14 +2905,15 @@ private fun CalendarTagSidebar(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         memoViews.forEach { view ->
                             val active = activeCelFilter == view.filter
+                            val accent = if (active) G.yellow else G.fg4
                             Row(
                                 Modifier.clip(Glass.pill)
-                                    .background(if (active) G.yellow.copy(alpha = 0.18f) else G.fg.copy(alpha = 0.07f))
-                                    .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
+                                    .background(G.pillBg(accent, active = active))
+                                    .border(0.9.dp, G.pillBorder(accent, active = active), Glass.pill)
                                     .clickable { onApplyView(view) }
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
-                                Text("${view.icon?.emoji.orEmpty()} ${view.title}".trim(), color = if (active) G.yellow else G.fg, fontSize = 12.sp)
+                                Text("${view.icon?.emoji.orEmpty()} ${view.title}".trim(), color = if (active) G.pillText(G.yellow, active = true) else G.fg, fontSize = 12.sp)
                             }
                         }
                     }
@@ -2916,15 +2984,16 @@ private fun CalendarTagSidebar(
                 val flatNodes = remember(tree) { flatten(tree) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     flatNodes.forEach { node ->
-                        val bg = resolveTagMetadata(node.fullPath, tagRules)?.backgroundColor?.toComposeColor() ?: G.fg.copy(alpha = 0.07f)
+                        val customBg = resolveTagMetadata(node.fullPath, tagRules)?.backgroundColor?.toComposeColor()
+                        val bg = customBg ?: G.pillBg(G.fg4, active = false)
                         Row(
                             Modifier.clip(Glass.pill).background(bg)
-                                .border(1.dp, G.fg.copy(alpha = 0.14f), Glass.pill)
+                                .border(0.85.dp, if (customBg != null) customBg.copy(alpha = 0.65f) else G.pillBorder(G.fg4, active = false), Glass.pill)
                                 .clickable { onTagClick(node.fullPath) }.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("#${node.fullPath}", color = G.fg, fontSize = 12.sp, maxLines = 1)
-                            Text(" ${node.totalCount}", color = G.yellow, fontSize = 11.sp)
+                            Text(" ${node.totalCount}", color = G.pillText(G.yellow, active = true), fontSize = 11.sp)
                         }
                     }
                 }
@@ -2933,8 +3002,8 @@ private fun CalendarTagSidebar(
                 Modifier.padding(top = 6.dp)
                     .liquidPressScale(target = 0.95f)
                     .clip(Glass.pill)
-                    .background(G.fg.copy(alpha = 0.08f))
-                    .border(0.85.dp, G.fg.copy(alpha = 0.16f), Glass.pill)
+                    .background(G.pillBg(G.fg4, active = false))
+                    .border(0.85.dp, G.pillBorder(G.fg4, active = false), Glass.pill)
                     .clickable { onOpenSettingsSheet() }
                     .padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically

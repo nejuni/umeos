@@ -102,11 +102,11 @@ internal fun TagRulesDialog(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 colorPresets.forEach { (proto, label) ->
                     val active = selectedColor == proto
-                    val bg = proto?.toComposeColor() ?: G.fg.copy(alpha = 0.08f)
+                    val bg = proto?.toComposeColor() ?: G.pillBg(G.fg4, active = false)
                     Row(
                         Modifier.clip(Glass.pill)
                             .background(bg)
-                            .border(1.5.dp, if (active) G.yellow else G.fg.copy(alpha = 0.2f), Glass.pill)
+                            .border(if (active) 1.4.dp else 0.9.dp, if (active) G.pillBorder(G.yellow, active = true) else G.pillBorder(G.fg4, active = false), Glass.pill)
                             .clickable { selectedColor = proto }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
@@ -230,13 +230,14 @@ internal fun AttachmentsBrowserDialog(
         ) {
             filters.forEachIndexed { idx, (label, _) ->
                 val active = filterIdx == idx
+                val accent = if (active) G.yellow else G.fg4
                 Box(
                     Modifier.clip(Glass.pill)
-                        .background(if (active) G.yellow.copy(alpha = 0.2f) else G.fg.copy(alpha = 0.07f))
-                        .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
+                        .background(G.pillBg(accent, active = active))
+                        .border(0.9.dp, G.pillBorder(accent, active = active), Glass.pill)
                         .clickable { filterIdx = idx }
                         .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) { Text(label, color = if (active) G.yellow else G.fg, fontSize = 12.sp) }
+                ) { Text(label, color = if (active) G.pillText(G.yellow, active = true) else G.fg, fontSize = 12.sp) }
             }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = G.yellow)
@@ -641,13 +642,14 @@ internal fun ImportMemosDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("SKIP", "REPLACE", "DUPLICATE").forEach { policy ->
                     val active = conflictPolicy == policy
+                    val accent = if (active) G.yellow else G.fg4
                     Box(
                         Modifier.clip(Glass.pill)
-                            .background(if (active) G.yellow.copy(alpha = 0.2f) else G.fg.copy(alpha = 0.07f))
-                            .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
+                            .background(G.pillBg(accent, active = active))
+                            .border(0.9.dp, G.pillBorder(accent, active = active), Glass.pill)
                             .clickable(enabled = !busy) { conflictPolicy = policy }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) { Text(policy, color = if (active) G.yellow else G.fg, fontSize = 11.sp) }
+                    ) { Text(policy, color = if (active) G.pillText(G.yellow, active = true) else G.fg, fontSize = 11.sp) }
                 }
             }
             transfer?.let { TransferBar(it) }
@@ -772,26 +774,28 @@ internal fun InstanceAdminDialog(
                 Text("Week starts:", color = G.fg, fontSize = 12.sp)
                 listOf(-1 to "Sat", 0 to "Sun", 1 to "Mon").forEach { (off, label) ->
                     val active = weekOffset == off
+                    val accent = if (active) G.yellow else G.fg4
                     Box(
                         Modifier.clip(Glass.pill)
-                            .background(if (active) G.yellow.copy(alpha = 0.2f) else G.fg.copy(alpha = 0.07f))
-                            .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
+                            .background(G.pillBg(accent, active = active))
+                            .border(0.9.dp, G.pillBorder(accent, active = active), Glass.pill)
                             .clickable { weekOffset = off }
                             .padding(horizontal = 9.dp, vertical = 4.dp)
-                    ) { Text(label, color = if (active) G.yellow else G.fg, fontSize = 11.sp) }
+                    ) { Text(label, color = if (active) G.pillText(G.yellow, active = true) else G.fg, fontSize = 11.sp) }
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Access mode:", color = G.fg, fontSize = 12.sp)
                 listOf("INSTANCE_ACCESS_MODE_PRIVATE" to "Private", "INSTANCE_ACCESS_MODE_PUBLIC" to "Public").forEach { (mode, label) ->
                     val active = accessMode == mode
+                    val accent = if (active) G.yellow else G.fg4
                     Box(
                         Modifier.clip(Glass.pill)
-                            .background(if (active) G.yellow.copy(alpha = 0.2f) else G.fg.copy(alpha = 0.07f))
-                            .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
+                            .background(G.pillBg(accent, active = active))
+                            .border(0.9.dp, G.pillBorder(accent, active = active), Glass.pill)
                             .clickable { accessMode = mode }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) { Text(label, color = if (active) G.yellow else G.fg, fontSize = 12.sp) }
+                    ) { Text(label, color = if (active) G.pillText(G.yellow, active = true) else G.fg, fontSize = 12.sp) }
                 }
             }
             GlassPillButton("Save instance settings", {

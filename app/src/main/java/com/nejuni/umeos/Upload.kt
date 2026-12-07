@@ -176,8 +176,14 @@ internal fun SheetRow(icon: ImageVector, title: String, subtitle: String, tint: 
         Modifier.fillMaxWidth().clip(Glass.small).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(42.dp).glass(Glass.pill, tint = tint, strength = 1.2f), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
+        Box(
+            Modifier.size(40.dp)
+                .clip(Glass.pill)
+                .background(G.badgeBg(tint))
+                .border(0.85.dp, G.pillBorder(tint, active = true), Glass.pill),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, tint = G.pillText(tint, active = true), modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(12.dp))
         Column {

@@ -31,11 +31,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BrokenImage
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckBox
-import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
-import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.rounded.BrokenImage
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -286,7 +286,7 @@ private fun InlineImageTile(alt: String, url: String, modifier: Modifier) {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            failed -> Icon(Icons.Filled.BrokenImage, alt.ifBlank { "Failed" }, tint = G.gray)
+            failed -> Icon(Icons.Rounded.BrokenImage, alt.ifBlank { "Failed" }, tint = G.gray)
             else -> CircularProgressIndicator(color = G.yellow, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
         }
     }
@@ -344,7 +344,7 @@ private fun InlineImageView(alt: String, url: String) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Filled.BrokenImage, null, tint = G.gray)
+                    Icon(Icons.Rounded.BrokenImage, null, tint = G.gray)
                     Text(alt.ifBlank { url }, color = G.fg4, fontSize = 13.sp)
                 }
             } else {
@@ -459,7 +459,7 @@ fun CodeView(b: Block.Code) {
                 modifier = Modifier.size(42.dp)
             ) {
                 Icon(
-                    imageVector = if (copied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
+                    imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                     contentDescription = "Copy code",
                     tint = if (copied) G.green else G.fg4,
                     modifier = Modifier.size(20.dp)
@@ -508,7 +508,7 @@ private fun ItemsView(b: Block.Items, tagRules: Map<String, TagMetadata>) {
                 ) {
                     if (ch != null) {
                         Icon(
-                            imageVector = if (ch) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
+                            imageVector = if (ch) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
                             contentDescription = if (ch) "Completed task" else "Incomplete task",
                             tint = if (ch) G.green else G.gray,
                             modifier = Modifier
@@ -545,9 +545,11 @@ private fun ItemsView(b: Block.Items, tagRules: Map<String, TagMetadata>) {
 @Composable
 private fun TableView(t: Block.Table, tagRules: Map<String, TagMetadata>) {
     val cols = t.header.size
-    val widths = (0 until cols).map { c ->
-        val m = maxOf(t.header[c].length, t.rows.maxOfOrNull { it[c].length } ?: 0)
-        (m * 8 + 28).coerceIn(80, 260).dp
+    val widths = remember(t) {
+        (0 until cols).map { c ->
+            val m = maxOf(t.header[c].length, t.rows.maxOfOrNull { it[c].length } ?: 0)
+            (m * 8 + 28).coerceIn(80, 260).dp
+        }
     }
     Column(
         Modifier

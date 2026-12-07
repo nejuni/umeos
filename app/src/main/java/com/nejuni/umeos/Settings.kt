@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Info
@@ -44,6 +46,8 @@ import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
@@ -83,12 +87,27 @@ import kotlin.math.roundToInt
 object UiPrefs {
     private const val FILE = "umeos_ui"
     private const val KEY_GLASS = "glass_level"
+    private const val KEY_PILL_STRENGTH = "pill_color_strength"
     private const val KEY_ORDER = "toolbar_order"
     private const val KEY_HIDDEN = "toolbar_hidden"
+    private const val KEY_DISABLE_ALL = "disable_all_anim"
+    private const val KEY_DISABLE_DOCK = "disable_dock_anim"
+    private const val KEY_DISABLE_SWITCH = "disable_switch_anim"
+    private const val KEY_DISABLE_BLUR = "disable_glass_blur"
+    private const val KEY_DISABLE_BOUNCE = "disable_touch_bounce"
+    private const val KEY_LOW_RAM = "low_ram_mode"
 
     fun load(context: Context) {
         val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         G.glassLevel = sp.getFloat(KEY_GLASS, G.GLASS_DEFAULT).coerceIn(0f, 2f)
+        G.pillColorStrength = sp.getFloat(KEY_PILL_STRENGTH, G.PILL_STRENGTH_DEFAULT).coerceIn(0.35f, 1.50f)
+        G.disableAllAnimations = sp.getBoolean(KEY_DISABLE_ALL, false)
+        G.disableDockAnimation = sp.getBoolean(KEY_DISABLE_DOCK, false)
+        G.disableSwitchAnimation = sp.getBoolean(KEY_DISABLE_SWITCH, false)
+        G.disableGlassBlur = sp.getBoolean(KEY_DISABLE_BLUR, false)
+        G.disableTouchBounce = sp.getBoolean(KEY_DISABLE_BOUNCE, false)
+        G.lowRamMode = sp.getBoolean(KEY_LOW_RAM, false)
+        ThumbnailCache.setLowMemory(G.lowRamMode)
         G.toolbarOrder = sp.getString(KEY_ORDER, null)
             ?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
         G.hiddenTools = sp.getString(KEY_HIDDEN, null)
@@ -97,6 +116,35 @@ object UiPrefs {
 
     fun saveGlass(context: Context, level: Float) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putFloat(KEY_GLASS, level).apply()
+    }
+
+    fun savePillStrength(context: Context, strength: Float) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putFloat(KEY_PILL_STRENGTH, strength).apply()
+    }
+
+    fun saveDisableAll(context: Context, v: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_DISABLE_ALL, v).apply()
+    }
+
+    fun saveDisableDock(context: Context, v: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_DISABLE_DOCK, v).apply()
+    }
+
+    fun saveDisableSwitch(context: Context, v: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_DISABLE_SWITCH, v).apply()
+    }
+
+    fun saveDisableBlur(context: Context, v: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_DISABLE_BLUR, v).apply()
+    }
+
+    fun saveDisableBounce(context: Context, v: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_DISABLE_BOUNCE, v).apply()
+    }
+
+    fun saveLowRam(context: Context, v: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_LOW_RAM, v).apply()
+        ThumbnailCache.setLowMemory(v)
     }
 
     fun saveOrder(context: Context, ids: List<String>) {
@@ -156,6 +204,7 @@ internal fun SettingsSheet(
     onOpenMemoName: (String) -> Unit,
     onOpenSharedToken: (String) -> Unit,
     onExportOffline: () -> Unit,
+    onExportServer: () -> Unit = {},
     onRefreshAll: () -> Unit,
     onToggleSse: (Boolean) -> Unit,
     onTogglePolling: (Boolean) -> Unit,
@@ -170,9 +219,10 @@ internal fun SettingsSheet(
     BackHandler { onClose() }
     val palette = G.palette
     val canvasBg = if (palette.isPureLiquid) palette.bg0H else palette.bg0
-    val anim = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        anim.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 380f))
+    val anim = remember { Animatable(if (G.animTransitions) 0f else 1f) }
+    LaunchedEffect(G.animTransitions) {
+        if (!G.animTransitions) anim.snapTo(1f)
+        else anim.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 380f))
     }
 
     Box(
@@ -266,6 +316,7 @@ internal fun SettingsSheet(
                     onOpenMemoName = onOpenMemoName,
                     onOpenSharedToken = onOpenSharedToken,
                     onExportOffline = onExportOffline,
+                    onExportServer = onExportServer,
                     onRefreshAll = onRefreshAll,
                     onToggleSse = onToggleSse,
                     onTogglePolling = onTogglePolling,
@@ -330,6 +381,7 @@ internal fun SettingsContent(
     onOpenMemoName: (String) -> Unit,
     onOpenSharedToken: (String) -> Unit,
     onExportOffline: () -> Unit,
+    onExportServer: () -> Unit = {},
     onRefreshAll: () -> Unit,
     onToggleSse: (Boolean) -> Unit,
     onTogglePolling: (Boolean) -> Unit,
@@ -354,6 +406,7 @@ internal fun SettingsContent(
     var showSpacesDialog by remember { mutableStateOf(false) }
     var showAttachmentsDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
     var showAdminDialog by remember { mutableStateOf(false) }
     var showDeleteAccountConfirm by remember { mutableStateOf(false) }
     var avatarBitmap by remember(user?.avatarUrl, user?.username) { mutableStateOf<Bitmap?>(null) }
@@ -575,12 +628,13 @@ internal fun SettingsContent(
                 ) {
                     Themes.all.forEach { theme ->
                         val active = theme.id == G.palette.id
+                        val accent = if (active) G.yellow else G.fg4
                         Row(
                             Modifier
                                 .liquidPressScale(target = 0.94f)
                                 .clip(Glass.pill)
-                                .background(if (active) G.yellow.copy(alpha = 0.18f) else G.fg.copy(alpha = 0.07f))
-                                .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
+                                .background(G.pillBg(accent, active = active))
+                                .border(0.9.dp, G.pillBorder(accent, active = active), Glass.pill)
                                 .clickable { onTheme(theme) }
                                 .padding(horizontal = 11.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -595,7 +649,7 @@ internal fun SettingsContent(
                             )
                             Text(
                                 theme.name,
-                                color = if (active) G.yellow else G.fg,
+                                color = if (active) G.pillText(G.yellow, active = true) else G.fg,
                                 fontSize = 12.5.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                 maxLines = 1
@@ -640,6 +694,109 @@ internal fun SettingsContent(
 
             LiquidSettingsDivider(indented = true)
 
+            val pillPct = (G.pillColorStrength * 100f).roundToInt()
+            var previewSwitchOn by remember { mutableStateOf(true) }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Pill & accent color strength", color = G.fg, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
+                    Text(
+                        if (pillPct == (G.PILL_STRENGTH_DEFAULT * 100f).roundToInt()) "$pillPct% · Default" else "$pillPct%",
+                        color = G.pillText(G.yellow, active = true),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                LiquidSlider(
+                    value = G.pillColorStrength,
+                    onValueChange = { G.pillColorStrength = it },
+                    onValueChangeFinished = { UiPrefs.savePillStrength(context, G.pillColorStrength) },
+                    valueRange = 0.35f..1.50f
+                )
+                if (pillPct != (G.PILL_STRENGTH_DEFAULT * 100f).roundToInt()) {
+                    Text(
+                        "Reset to ${(G.PILL_STRENGTH_DEFAULT * 100f).roundToInt()}%",
+                        color = G.yellow,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable {
+                            G.pillColorStrength = G.PILL_STRENGTH_DEFAULT
+                            UiPrefs.savePillStrength(context, G.PILL_STRENGTH_DEFAULT)
+                        }
+                    )
+                }
+
+                // Live preview card reacting instantaneously to Theme, Glass Intensity, Pill Strength, & Animation toggles
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(G.bg0.copy(alpha = 0.65f))
+                        .border(0.75.dp, G.fg.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Live UI preview", color = G.fg4, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        LiquidSwitch(
+                            checked = previewSwitchOn,
+                            onCheckedChange = { previewSwitchOn = it }
+                        )
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Pinned" to G.yellow, "#work" to G.aqua, "Public" to G.green).forEach { (label, col) ->
+                            Box(
+                                Modifier
+                                    .clip(Glass.pill)
+                                    .background(G.pillBg(col, active = true))
+                                    .border(0.85.dp, G.pillBorder(col, active = true), Glass.pill)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(label, color = G.pillText(col, active = true), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .clip(Glass.pill)
+                                .background(G.pillBg(G.yellow, active = false, enabled = false))
+                                .border(0.85.dp, G.pillBorder(G.yellow, active = false, enabled = false), Glass.pill)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text("Disabled", color = G.pillText(G.yellow, active = false, enabled = false), fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        listOf(Icons.Rounded.PushPin to G.yellow, Icons.Rounded.DeleteOutline to G.red).forEach { (ic, tint) ->
+                            Box(
+                                Modifier
+                                    .size(30.dp)
+                                    .clip(Glass.pill)
+                                    .background(G.badgeBg(tint))
+                                    .border(0.8.dp, G.pillBorder(tint, active = true), Glass.pill),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(ic, null, tint = G.pillText(tint, active = true), modifier = Modifier.size(15.dp))
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Row(
+                            Modifier
+                                .clip(Glass.pill)
+                                .background(G.bg0H.copy(alpha = 0.88f))
+                                .background(G.pillBg(G.yellow, active = true))
+                                .border(0.85.dp, G.pillBorder(G.yellow, active = true), Glass.pill)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Rounded.VisibilityOff, null, tint = G.pillText(G.yellow, active = true), modifier = Modifier.size(13.dp))
+                            Text("Tap to reveal", color = G.pillText(G.yellow, active = true), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+
+            LiquidSettingsDivider(indented = true)
+
             LiquidSettingsRow(
                 icon = Icons.Rounded.Tune,
                 iconTint = G.aqua,
@@ -653,6 +810,86 @@ internal fun SettingsContent(
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ToolbarOrderEditor()
                 }
+            }
+        }
+    }
+
+    // ---- Section 1B: DISABLE ANIMATIONS (Battery & RAM) ----
+    Column {
+        LiquidSectionTitle("Disable animations")
+        LiquidSettingsCard {
+            LiquidSettingsRow(
+                icon = Icons.Rounded.Speed,
+                iconTint = G.orange,
+                title = "Disable animations",
+                subtitle = if (G.disableAllAnimations) "All animations disabled" else "Battery & RAM optimization options",
+                expanded = openSection == "animations",
+                onClick = { toggle("animations") }
+            )
+            if (openSection == "animations") {
+                LiquidSettingsDivider(indented = true)
+                LiquidSettingsSwitchRow(
+                    title = "Disable all animations",
+                    subtitle = "Turns off dock springs, toggle droplets, press bounce, and sheet slides",
+                    checked = G.disableAllAnimations,
+                    onCheckedChange = { v ->
+                        G.disableAllAnimations = v
+                        UiPrefs.saveDisableAll(context, v)
+                    }
+                )
+                LiquidSettingsDivider()
+                LiquidSettingsSwitchRow(
+                    title = "Disable bottom dock animation",
+                    subtitle = "Instant pill switch without sliding lens spring",
+                    checked = G.disableAllAnimations || G.disableDockAnimation,
+                    enabled = !G.disableAllAnimations,
+                    onCheckedChange = { v ->
+                        G.disableDockAnimation = v
+                        UiPrefs.saveDisableDock(context, v)
+                    }
+                )
+                LiquidSettingsDivider()
+                LiquidSettingsSwitchRow(
+                    title = "Disable switch droplet animation",
+                    subtitle = "Skips AGSL refraction shader on toggles to save GPU power",
+                    checked = G.disableAllAnimations || G.disableSwitchAnimation,
+                    enabled = !G.disableAllAnimations,
+                    onCheckedChange = { v ->
+                        G.disableSwitchAnimation = v
+                        UiPrefs.saveDisableSwitch(context, v)
+                    }
+                )
+                LiquidSettingsDivider()
+                LiquidSettingsSwitchRow(
+                    title = "Disable touch bounce & micro-drag",
+                    subtitle = "Removes press squeeze and floating button drag physics",
+                    checked = G.disableAllAnimations || G.disableTouchBounce,
+                    enabled = !G.disableAllAnimations,
+                    onCheckedChange = { v ->
+                        G.disableTouchBounce = v
+                        UiPrefs.saveDisableBounce(context, v)
+                    }
+                )
+                LiquidSettingsDivider()
+                LiquidSettingsSwitchRow(
+                    title = "Disable glass blur & backdrop orbs",
+                    subtitle = "Disables window behind-blur, note blur GPU pass, and backdrop glow orbs",
+                    checked = G.disableGlassBlur,
+                    onCheckedChange = { v ->
+                        G.disableGlassBlur = v
+                        UiPrefs.saveDisableBlur(context, v)
+                    }
+                )
+                LiquidSettingsDivider()
+                LiquidSettingsSwitchRow(
+                    title = "Reduce image RAM usage",
+                    subtitle = "Downscales thumbnails and shrinks in-memory bitmap cache from 24 MB to 8 MB",
+                    checked = G.lowRamMode,
+                    onCheckedChange = { v ->
+                        G.lowRamMode = v
+                        UiPrefs.saveLowRam(context, v)
+                    }
+                )
             }
         }
     }
@@ -713,12 +950,13 @@ internal fun SettingsContent(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("PRIVATE", "PROTECTED", "PUBLIC").forEach { vis ->
                             val active = generalSetting.memoVisibility == vis
+                            val accent = if (active) G.yellow else G.fg4
                             Box(
                                 Modifier
                                     .liquidPressScale(target = 0.94f)
                                     .clip(Glass.pill)
-                                    .background(if (active) G.yellow.copy(alpha = 0.20f) else G.fg.copy(alpha = 0.07f))
-                                    .border(1.dp, if (active) G.yellow else G.fg.copy(alpha = 0.14f), Glass.pill)
+                                    .background(G.pillBg(accent, active = active))
+                                    .border(0.9.dp, G.pillBorder(accent, active = active), Glass.pill)
                                     .clickable {
                                         scope.launch {
                                             prefErr = ""
@@ -730,7 +968,7 @@ internal fun SettingsContent(
                                     }
                                     .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
-                                Text(vis, color = if (active) G.yellow else G.fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(vis, color = if (active) G.pillText(G.yellow, active = true) else G.fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -1262,7 +1500,7 @@ internal fun SettingsContent(
             LiquidSettingsRow(
                 icon = Icons.Rounded.UploadFile,
                 iconTint = G.aqua,
-                title = "Import, export & shares",
+                title = "Import & export",
                 expanded = openSection == "import",
                 onClick = { toggle("import") }
             )
@@ -1272,9 +1510,9 @@ internal fun SettingsContent(
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (online) {
-                            GlassPillButton("Import .zip", { showImportDialog = true }, color = G.yellow, height = 36.dp)
+                            GlassPillButton("Import", { showImportDialog = true }, color = G.yellow, height = 36.dp)
                         }
-                        GlassPillButton("Export offline .zip", onExportOffline, color = G.aqua, height = 36.dp)
+                        GlassPillButton("Export", { showExportDialog = true }, color = G.aqua, height = 36.dp)
                     }
                     if (baseUrl.isNotBlank()) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1361,6 +1599,40 @@ internal fun SettingsContent(
             onImported = onRefreshAll,
             onDismiss = { showImportDialog = false }
         )
+    }
+    if (showExportDialog) {
+        GlassDialog(onDismissRequest = { showExportDialog = false }) {
+            Text("Export notes", color = G.fg, style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(4.dp))
+            Text("Choose which notes to save as a .zip archive", color = G.fg4, fontSize = 12.5.sp)
+            Spacer(Modifier.height(10.dp))
+            if (online) {
+                SheetRow(
+                    icon = Icons.Rounded.CloudSync,
+                    title = "Server notes (.zip)",
+                    subtitle = "Download all notes from your server",
+                    tint = G.yellow,
+                    onClick = {
+                        showExportDialog = false
+                        onExportServer()
+                    }
+                )
+            }
+            SheetRow(
+                icon = Icons.Rounded.Download,
+                title = "Local notes (.zip)",
+                subtitle = "Export offline & local-only notes on this device",
+                tint = G.aqua,
+                onClick = {
+                    showExportDialog = false
+                    onExportOffline()
+                }
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                GlassPillButton("Cancel", { showExportDialog = false }, color = G.fg, tint = G.bg3)
+            }
+        }
     }
     if (showAdminDialog && api != null) {
         InstanceAdminDialog(
