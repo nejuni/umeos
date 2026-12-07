@@ -178,17 +178,17 @@ private fun DialogWindowGlass() {
     val view = LocalView.current
     SideEffect {
         val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
-        window.setDimAmount(0.22f)
+        window.setDimAmount(0.66f)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
             val attrs = window.attributes
-            attrs.blurBehindRadius = 32
+            attrs.blurBehindRadius = 28
             window.attributes = attrs
         }
     }
 }
 
-/** Transparent liquid-glass dialog. Colours come from the active theme, so every theme gets its own tint. */
+/** High-contrast liquid-glass dialog. Colours come from the active theme while keeping text crisp. */
 @Composable
 fun GlassDialog(
     onDismissRequest: () -> Unit,
@@ -201,8 +201,8 @@ fun GlassDialog(
         Column(
             modifier.fillMaxWidth()
                 .clip(Glass.card)
-                .background(G.bg0H.copy(alpha = 0.16f))
-                .glass(Glass.card, tint = G.bg1, strength = 1.5f)
+                .background(G.bg0H.copy(alpha = 0.94f))
+                .glass(Glass.card, tint = G.bg1, strength = 1.25f)
                 .padding(20.dp),
             content = content
         )

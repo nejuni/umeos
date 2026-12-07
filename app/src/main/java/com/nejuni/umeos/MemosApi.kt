@@ -122,14 +122,22 @@ internal class SecureSettings(context: Context) {
     fun setPollingFallback(enabled: Boolean) { prefs.edit().putBoolean("polling_fallback", enabled).apply() }
     fun autoInsertAttachmentMarkdown(): Boolean = prefs.getBoolean("auto_insert_attachment_md", true)
     fun setAutoInsertAttachmentMarkdown(enabled: Boolean) { prefs.edit().putBoolean("auto_insert_attachment_md", enabled).apply() }
+    fun autoCacheAllNotes(): Boolean = prefs.getBoolean("auto_cache_all_notes", false)
+    fun setAutoCacheAllNotes(enabled: Boolean) { prefs.edit().putBoolean("auto_cache_all_notes", enabled).apply() }
+    fun autoSaveDrafts(): Boolean = prefs.getBoolean("auto_save_drafts", true)
+    fun setAutoSaveDrafts(enabled: Boolean) { prefs.edit().putBoolean("auto_save_drafts", enabled).apply() }
     fun clear() {
         val sse = sseEnabled()
         val poll = pollingFallback()
         val autoMd = autoInsertAttachmentMarkdown()
+        val autoCache = autoCacheAllNotes()
+        val autoDraft = autoSaveDrafts()
         prefs.edit().clear()
             .putBoolean("sse_enabled", sse)
             .putBoolean("polling_fallback", poll)
             .putBoolean("auto_insert_attachment_md", autoMd)
+            .putBoolean("auto_cache_all_notes", autoCache)
+            .putBoolean("auto_save_drafts", autoDraft)
             .apply()
     }
 }
@@ -1279,17 +1287,11 @@ internal class MemosApi(
         return b.isNotBlank() && resolved.startsWith(b)
     }
 
-    private fun attachmentCacheFile(attachment: Attachment, outputDir: File): File {
-        val safeName = attachment.filename.substringAfterLast('/').substringAfterLast('\\')
-            .replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "attachment" }
-        val uid = attachmentUid(attachment).ifBlank { "x" + attachment.filename.hashCode().toUInt() }
-        return File(outputDir, "${uid}_$safeName")
-    }
+    private fun attachmentCacheFile(attachment: Attachment, outputDir: File): File =
+        cachedAttachmentFileFor(attachment, outputDir)
 
     fun cachedAttachment(attachment: Attachment, outputDir: File): File? =
-        attachmentCacheFile(attachment, outputDir).takeIf {
-            it.isFile && it.length() > 0 && (attachment.size <= 0 || it.length() == attachment.size)
-        }
+        findCachedAttachmentFile(attachment, outputDir)
 
     fun attachmentStream(attachment: Attachment): MediaStream = MediaStream(
         attachmentUrl(attachment),
@@ -1335,6 +1337,7 @@ internal class MemosApi(
         }
         val bmp = decodeScaledBitmap(diskFile, maxEdge)
         if (bmp != null) ThumbnailCache.put(key, bmp)
+        trimMediaCache(cacheDir)
         bmp
     }
 
@@ -1564,6 +1567,61 @@ private fun decodeScaledBitmap(file: File, maxEdge: Int): Bitmap? {
     val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees) }, true)
     if (rotated !== bitmap) bitmap.recycle()
     return rotated
+}
+
+internal fun attachmentUidOf(attachment: Attachment): String =
+    attachment.name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9_-]"), "_")
+
+internal fun cachedAttachmentFileFor(attachment: Attachment, outputDir: File): File {
+    val safeName = attachment.filename.substringAfterLast('/').substringAfterLast('\\')
+        .replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "attachment" }
+    val uid = attachmentUidOf(attachment).ifBlank { "x" + attachment.filename.hashCode().toUInt() }
+    return File(outputDir, "${uid}_$safeName")
+}
+
+internal fun findCachedAttachmentFile(attachment: Attachment, outputDir: File): File? =
+    cachedAttachmentFileFor(attachment, outputDir).takeIf {
+        it.isFile && it.length() > 0 && (attachment.size <= 0 || it.length() == attachment.size)
+    }
+
+internal fun resolveMarkdownUrlWithBase(base: String, rawUrl: String): String = when {
+    rawUrl.startsWith("http://") || rawUrl.startsWith("https://") -> rawUrl
+    rawUrl.startsWith("/file/") -> base.trimEnd('/') + rawUrl
+    rawUrl.startsWith("file/") -> base.trimEnd('/') + "/" + rawUrl
+    else -> rawUrl
+}
+
+internal suspend fun loadOfflineCachedBitmap(
+    url: String,
+    baseUrl: String,
+    cacheDir: File,
+    cacheKey: String? = null,
+    maxEdge: Int = 1024
+): Bitmap? = withContext(Dispatchers.IO) {
+    val resolved = resolveMarkdownUrlWithBase(baseUrl, url)
+    val key = cacheKey ?: resolved.hashCode().toUInt().toString()
+    ThumbnailCache.get(key)?.let { return@withContext it }
+    val diskFile = File(cacheDir, "img_${key.replace(Regex("[^A-Za-z0-9_-]"), "_")}.bin")
+    if (!diskFile.isFile || diskFile.length() == 0L) return@withContext null
+    decodeScaledBitmap(diskFile, maxEdge)?.also { ThumbnailCache.put(key, it) }
+}
+
+internal suspend fun loadOfflineCachedThumbnail(attachment: Attachment, baseUrl: String, cacheDir: File): Bitmap? {
+    val uid = attachmentUidOf(attachment)
+    val url = attachment.externalLink.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        ?: (baseUrl.trimEnd('/') + "/file/attachments/$uid?thumbnail=true")
+    return loadOfflineCachedBitmap(url, baseUrl, cacheDir, "thumb_$uid", 600)
+}
+
+internal fun trimMediaCache(dir: File, maxBytes: Long = 150L * 1024L * 1024L) {
+    if (!dir.isDirectory) return
+    val files = dir.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() } ?: return
+    var total = files.sumOf { it.length() }
+    for (f in files) {
+        if (total <= maxBytes) break
+        val len = f.length()
+        if (f.delete()) total -= len
+    }
 }
 
 internal fun parseExifRationalOrNull(raw: String?) = raw

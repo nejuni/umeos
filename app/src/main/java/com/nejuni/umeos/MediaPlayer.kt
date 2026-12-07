@@ -146,14 +146,20 @@ fun openAttachmentExternally(context: Context, attachment: Attachment, file: Fil
 private fun safeFileName(attachment: Attachment): String =
     attachment.filename.substringAfterLast('/').substringAfterLast('\\').ifBlank { "attachment" }
 
-/** Copies [file] into the public Downloads folder (Android 10+, no permission needed). */
-private fun saveToDownloads(context: Context, file: File, name: String, mime: String): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+/** Copies [file] into the public Downloads folder (Android 10+ via MediaStore, or public Downloads dir on 8-9). */
+@Suppress("DEPRECATION")
+internal fun saveToDownloads(context: Context, file: File, name: String, mime: String): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "umeos")
+        if (!dir.exists() && !dir.mkdirs()) return false
+        val dst = File(dir, name)
+        return runCatching { file.copyTo(dst, overwrite = true); true }.getOrDefault(false)
+    }
     val resolver = context.contentResolver
     val values = ContentValues().apply {
         put(MediaStore.Downloads.DISPLAY_NAME, name)
-        put(MediaStore.Downloads.MIME_TYPE, mime)
-        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+        put(MediaStore.Downloads.MIME_TYPE, mime.ifBlank { "application/octet-stream" })
+        put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/umeos")
         put(MediaStore.Downloads.IS_PENDING, 1)
     }
     val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
@@ -140,6 +141,7 @@ internal fun AttachmentStrip(
     onClick: (Attachment) -> Unit,
     onRename: (Attachment, String) -> Unit,
     onDelete: (List<Attachment>) -> Unit,
+    onDownload: ((List<Attachment>) -> Unit)? = null,
     onInsertMarkdown: ((Attachment) -> Unit)? = null
 ) {
     if (attachments.isEmpty()) return
@@ -164,26 +166,47 @@ internal fun AttachmentStrip(
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                IconButton(onClick = { selecting = false; picked = emptySet() }, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = { selecting = false; picked = emptySet() }, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Filled.Close, "Cancel selection", tint = G.fg)
                 }
                 Text(
-                    "${chosen.size} selected", color = G.fg, style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.weight(1f), maxLines = 1
+                    "${chosen.size}", color = G.fg, style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1
                 )
                 IconButton(
                     onClick = { picked = if (chosen.size == attachments.size) emptySet() else attachments.map { it.name }.toSet() },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 ) { Icon(Icons.Filled.SelectAll, "Select all", tint = G.fg) }
-                if (chosen.size == 1) {
-                    GlassPillButton("Rename", { renaming = chosen.first() }, color = G.fg, tint = G.bg3, icon = Icons.Filled.Edit, height = 34.dp)
+                Row(
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (chosen.size == 1) {
+                        GlassPillButton("Rename", { renaming = chosen.first() }, color = G.fg, tint = G.bg3, icon = Icons.Filled.Edit, height = 32.dp)
+                    }
+                    GlassPillButton(
+                        "Delete", { deleting = chosen }, color = G.red, icon = Icons.Filled.Delete,
+                        enabled = chosen.isNotEmpty(), height = 32.dp
+                    )
+                    if (onDownload != null) {
+                        GlassPillButton(
+                            "Download",
+                            {
+                                val toDownload = chosen
+                                selecting = false
+                                picked = emptySet()
+                                onDownload(toDownload)
+                            },
+                            color = G.aqua,
+                            icon = Icons.Filled.FileDownload,
+                            enabled = chosen.isNotEmpty(),
+                            height = 32.dp
+                        )
+                    }
                 }
-                GlassPillButton(
-                    "Delete", { deleting = chosen }, color = G.red, icon = Icons.Filled.Delete,
-                    enabled = chosen.isNotEmpty(), height = 34.dp
-                )
             }
         } else {
             Row(
@@ -322,8 +345,14 @@ internal fun AttachmentStrip(
                 }
             }
             SheetRow(Icons.Filled.Edit, "Rename", "Change the file name") { menuFor = null; renaming = target }
+            if (onDownload != null) {
+                SheetRow(Icons.Filled.FileDownload, "Download", "Save to Downloads/umeos", tint = G.aqua) {
+                    menuFor = null
+                    onDownload(listOf(target))
+                }
+            }
             SheetRow(Icons.Filled.Delete, "Delete", "Remove this attachment", tint = G.red) { menuFor = null; deleting = listOf(target) }
-            SheetRow(Icons.Filled.CheckCircle, "Select several", "Pick more to delete together") {
+            SheetRow(Icons.Filled.CheckCircle, "Select several", "Pick more to delete or download") {
                 menuFor = null; selecting = true; picked = setOf(target.name)
             }
             Spacer(Modifier.height(4.dp))

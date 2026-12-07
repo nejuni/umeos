@@ -164,7 +164,8 @@ private data class OfflineMemoRecord(
     val neverSync: Boolean = false,
     val createdAt: String = "",
     val visibility: String = "PRIVATE",
-    val space: String? = null
+    val space: String? = null,
+    val pinned: Boolean = false
 )
 
 @Serializable
@@ -207,7 +208,8 @@ private class OfflineMemoStore(context: Context) {
         neverSync: Boolean = false,
         createdAt: String = "",
         visibility: String = "PRIVATE",
-        space: String? = null
+        space: String? = null,
+        pinned: Boolean = false
     ): OfflineMemoRecord = withContext(Dispatchers.IO) {
         if (!directory.exists() && !directory.mkdirs()) error("Cannot create private offline notes folder")
         val permanentLocal = neverSync || content.toByteArray(Charsets.UTF_8).size >= MAX_REMOTE_NOTE_BYTES
@@ -221,7 +223,8 @@ private class OfflineMemoStore(context: Context) {
             neverSync = permanentLocal,
             createdAt = createdAt.ifBlank { previous?.createdAt?.takeIf(String::isNotBlank) ?: Instant.now().toString() },
             visibility = visibility,
-            space = space
+            space = space,
+            pinned = pinned
         )
         val file = File(directory, "${record.id}.json")
         val temp = File(directory, "${record.id}.tmp")
@@ -289,21 +292,280 @@ private fun OfflineMemoRecord.toMemo() = Memo(
     snippet = content.lineSequence().firstOrNull { it.isNotBlank() }?.take(240).orEmpty(),
     visibility = visibility,
     space = space,
+    pinned = pinned,
     createTime = createdAt,
     offlineId = id,
     offlineOnly = true,
     neverSync = neverSync
 )
 
-private fun mergeMemos(remote: List<Memo>, pending: List<OfflineMemoRecord>): List<Memo> {
+@Serializable
+private data class CachedMemoRecord(
+    val serverName: String,
+    val content: String,
+    val snippet: String = "",
+    val visibility: String = "PRIVATE",
+    val state: String = "NORMAL",
+    val space: String? = null,
+    val serverPinned: Boolean = false,
+    val offlinePinned: Boolean? = null,
+    val location: MemoLocation? = null,
+    val tags: List<String> = emptyList(),
+    val property: MemoProperty? = null,
+    val attachments: List<Attachment> = emptyList(),
+    val relations: List<MemoRelation> = emptyList(),
+    val reactions: List<Reaction> = emptyList(),
+    val parent: String = "",
+    val commentCount: Int = 0,
+    val createTime: String = "",
+    val baseUpdateTime: String = "",
+    val dirty: Boolean = false,
+    val syncConflict: Boolean = false,
+    val conflictServerContent: String? = null,
+    val conflictServerUpdateTime: String? = null,
+    val cachedAt: Long = System.currentTimeMillis()
+)
+
+private fun CachedMemoRecord.toMemo(): Memo = Memo(
+    name = serverName,
+    content = content,
+    snippet = snippet.ifBlank { content.lineSequence().firstOrNull { it.isNotBlank() }?.take(240).orEmpty() },
+    visibility = visibility,
+    state = state,
+    space = space,
+    pinned = offlinePinned ?: serverPinned,
+    location = location,
+    tags = tags,
+    property = property,
+    attachments = attachments,
+    relations = relations,
+    reactions = reactions,
+    parent = parent,
+    commentCount = commentCount,
+    createTime = createTime,
+    updateTime = baseUpdateTime,
+    offlineOnly = dirty,
+    fromCache = true,
+    hasConflict = syncConflict,
+    conflictServerContent = conflictServerContent
+)
+
+/** Stores opened (or browsed) server memos in app-private filesDir/cached_memos for offline access and safe sync. */
+private class CachedMemoStore(context: Context) {
+    private val directory = File(context.filesDir, "cached_memos")
+    private fun fileFor(serverName: String) =
+        File(directory, serverName.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json")
+
+    private fun writeRecord(record: CachedMemoRecord) {
+        if (!directory.exists() && !directory.mkdirs()) error("Cannot create cached memos folder")
+        val file = fileFor(record.serverName)
+        val temp = File(directory, "${file.name}.tmp")
+        temp.writeText(localJson.encodeToString(record))
+        if (!temp.renameTo(file)) {
+            temp.copyTo(file, overwrite = true)
+            temp.delete()
+        }
+    }
+
+    suspend fun all(): List<CachedMemoRecord> = withContext(Dispatchers.IO) {
+        directory.listFiles { file -> file.extension == "json" }.orEmpty()
+            .mapNotNull { file -> runCatching { localJson.decodeFromString<CachedMemoRecord>(file.readText()) }.getOrNull() }
+            .sortedByDescending { it.createTime.ifBlank { it.cachedAt.toString() } }
+    }
+
+    suspend fun find(serverName: String): CachedMemoRecord? = withContext(Dispatchers.IO) {
+        val f = fileFor(serverName)
+        if (!f.isFile) return@withContext null
+        runCatching { localJson.decodeFromString<CachedMemoRecord>(f.readText()) }.getOrNull()
+    }
+
+    suspend fun upsertFromServer(memo: Memo) = withContext(Dispatchers.IO) {
+        if (!memo.name.startsWith("memos/") || memo.offlineOnly) return@withContext
+        val existing = find(memo.name)
+        if (existing != null && (existing.dirty || existing.syncConflict)) return@withContext
+        writeRecord(
+            CachedMemoRecord(
+                serverName = memo.name,
+                content = memo.content,
+                snippet = memo.snippet,
+                visibility = memo.visibility,
+                state = memo.state,
+                space = memo.space,
+                serverPinned = memo.pinned,
+                offlinePinned = null,
+                location = memo.location,
+                tags = memo.tags,
+                property = memo.property,
+                attachments = memo.attachments,
+                relations = memo.relations,
+                reactions = memo.reactions,
+                parent = memo.parent,
+                commentCount = memo.commentCount,
+                createTime = memo.createTime,
+                baseUpdateTime = memo.updateTime,
+                dirty = false,
+                syncConflict = false,
+                cachedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun upsertAllFromServer(list: List<Memo>) = withContext(Dispatchers.IO) {
+        for (m in list) upsertFromServer(m)
+    }
+
+    suspend fun saveOfflineEdit(
+        memo: Memo,
+        content: String,
+        visibility: String,
+        space: String?,
+        location: MemoLocation?
+    ): CachedMemoRecord = withContext(Dispatchers.IO) {
+        val existing = find(memo.name)
+        val rec = (existing ?: CachedMemoRecord(
+            serverName = memo.name,
+            content = memo.content,
+            snippet = memo.snippet,
+            visibility = memo.visibility,
+            state = memo.state,
+            space = memo.space,
+            serverPinned = memo.pinned,
+            location = memo.location,
+            tags = memo.tags,
+            property = memo.property,
+            attachments = memo.attachments,
+            relations = memo.relations,
+            reactions = memo.reactions,
+            parent = memo.parent,
+            commentCount = memo.commentCount,
+            createTime = memo.createTime,
+            baseUpdateTime = memo.updateTime
+        )).copy(
+            content = content,
+            snippet = content.lineSequence().firstOrNull { it.isNotBlank() }?.take(240).orEmpty(),
+            visibility = visibility,
+            space = space,
+            location = location,
+            tags = extractInlineTags(content).toList(),
+            dirty = true,
+            cachedAt = System.currentTimeMillis()
+        )
+        writeRecord(rec)
+        rec
+    }
+
+    suspend fun toggleOfflinePin(serverName: String): CachedMemoRecord? = withContext(Dispatchers.IO) {
+        val existing = find(serverName) ?: return@withContext null
+        val curPinned = existing.offlinePinned ?: existing.serverPinned
+        val updated = existing.copy(offlinePinned = !curPinned)
+        writeRecord(updated)
+        updated
+    }
+
+    suspend fun clearAllOfflinePins() = withContext(Dispatchers.IO) {
+        for (rec in all()) {
+            if (rec.offlinePinned != null) {
+                writeRecord(rec.copy(offlinePinned = null))
+            }
+        }
+    }
+
+    suspend fun markConflict(serverName: String, serverContent: String, serverUpdateTime: String) = withContext(Dispatchers.IO) {
+        val existing = find(serverName) ?: return@withContext
+        writeRecord(
+            existing.copy(
+                dirty = false,
+                syncConflict = true,
+                conflictServerContent = serverContent,
+                conflictServerUpdateTime = serverUpdateTime
+            )
+        )
+    }
+
+    suspend fun replaceResolved(memo: Memo) = withContext(Dispatchers.IO) {
+        val f = fileFor(memo.name)
+        if (f.exists()) f.delete()
+        upsertFromServer(memo.copy(offlineOnly = false))
+    }
+
+    suspend fun remove(serverName: String) = withContext(Dispatchers.IO) {
+        fileFor(serverName).delete()
+        Unit
+    }
+
+    suspend fun clearUnmodified() = withContext(Dispatchers.IO) {
+        for (rec in all()) {
+            if (!rec.dirty && !rec.syncConflict) {
+                fileFor(rec.serverName).delete()
+            }
+        }
+    }
+
+    suspend fun sizeBytes(): Long = withContext(Dispatchers.IO) {
+        directory.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+    }
+}
+
+@Serializable
+private data class DraftRecord(
+    val key: String,
+    val serverName: String? = null,
+    val offlineId: String? = null,
+    val content: String,
+    val visibility: String = "PRIVATE",
+    val space: String? = null,
+    val location: MemoLocation? = null,
+    val baseContent: String = "",
+    val savedAt: Long = System.currentTimeMillis()
+)
+
+private class DraftStore(context: Context) {
+    private val file = File(context.filesDir, "editor_draft.json")
+
+    fun read(): DraftRecord? = runCatching {
+        if (!file.isFile) null else localJson.decodeFromString<DraftRecord>(file.readText())
+    }.getOrNull()
+
+    fun save(record: DraftRecord) {
+        runCatching {
+            file.parentFile?.mkdirs()
+            val temp = File(file.parentFile, "${file.name}.tmp")
+            temp.writeText(localJson.encodeToString(record))
+            if (!temp.renameTo(file)) {
+                temp.copyTo(file, overwrite = true)
+                temp.delete()
+            }
+        }
+    }
+
+    fun clear() {
+        runCatching { file.delete() }
+    }
+}
+
+private fun mergeMemos(
+    remote: List<Memo>,
+    pending: List<OfflineMemoRecord>,
+    cached: List<CachedMemoRecord> = emptyList()
+): List<Memo> {
+    val cachedByName = cached.associateBy { it.serverName }
     val pendingTargets = pending.mapNotNull { it.targetName }.toSet()
     val localIds = pending.map { it.id }.toSet()
-    val local = pending.map { it.toMemo() }
-    val server = remote.filterNot { memo ->
-        memo.offlineOnly || memo.name in pendingTargets || (memo.offlineId != null && memo.offlineId in localIds)
+    val dirtyOrConflictCached = cached.filter { it.dirty || it.syncConflict }
+    val dirtyNames = dirtyOrConflictCached.map { it.serverName }.toSet()
+
+    val dirtyMemos = dirtyOrConflictCached.map { it.toMemo() }
+    val pendingMemos = pending.map { it.toMemo() }
+    val cleanRemote = remote.filterNot { memo ->
+        memo.offlineOnly || memo.name in pendingTargets || memo.name in dirtyNames || (memo.offlineId != null && memo.offlineId in localIds)
+    }.map { m ->
+        val cachedRec = cachedByName[m.name]
+        if (cachedRec?.offlinePinned != null) m.copy(pinned = cachedRec.offlinePinned) else m
     }
-    return (local + server).distinctBy { memo ->
-        if (memo.offlineOnly) "offline:${memo.offlineId ?: memo.name}" else "server:${memo.name}"
+    return (dirtyMemos + pendingMemos + cleanRemote).distinctBy { memo ->
+        if (memo.offlineOnly && memo.offlineId != null) "offline:${memo.offlineId}"
+        else if (memo.name.isNotBlank()) "server:${memo.name}"
+        else "offline:${memo.offlineId ?: memo.hashCode()}"
     }
 }
 
@@ -315,48 +577,21 @@ private fun memoCreationDate(memo: Memo, cached: Map<String, String> = emptyMap(
         ?: runCatching { LocalDate.parse(raw.take(10)) }.getOrNull()
 }
 
-@Serializable
-private data class PinnedRecord(
-    val key: String,
-    val content: String,
-    val pinnedAt: String,
-    val createTime: String = "",
-    val visibility: String = "PRIVATE"
-)
+private fun memoKey(memo: Memo): String = memo.offlineId?.let { "offline:$it" } ?: memo.name.ifBlank { "new" }
 
-private fun memoKey(memo: Memo): String = memo.offlineId?.let { "offline:$it" } ?: memo.name
+private data class SyncSummary(val uploaded: Int = 0, val conflicts: Int = 0)
 
-private fun PinnedRecord.toMemo() = Memo(
-    name = key,
-    content = content,
-    snippet = content.lineSequence().firstOrNull { it.isNotBlank() }?.take(240).orEmpty(),
-    visibility = visibility,
-    createTime = createTime
-)
+private suspend fun syncPending(
+    api: MemosApi,
+    store: OfflineMemoStore,
+    cachedStore: CachedMemoStore
+): SyncSummary {
+    // Clear temporary offline pins before syncing so server's pin state always wins without clash.
+    cachedStore.clearAllOfflinePins()
 
-/** Pinned copies live in app-private storage (filesDir/pinned_notes), never uploaded. */
-private class PinnedStore(context: Context) {
-    private val directory = File(context.filesDir, "pinned_notes")
-    private fun fileFor(key: String) = File(directory, key.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json")
+    var uploaded = 0
+    var conflicts = 0
 
-    suspend fun all(): List<PinnedRecord> = withContext(Dispatchers.IO) {
-        directory.listFiles { file -> file.extension == "json" }.orEmpty()
-            .mapNotNull { file -> runCatching { localJson.decodeFromString<PinnedRecord>(file.readText()) }.getOrNull() }
-            .sortedByDescending { it.pinnedAt }
-    }
-
-    suspend fun pin(record: PinnedRecord) = withContext(Dispatchers.IO) {
-        if (!directory.exists() && !directory.mkdirs()) error("Cannot create private pinned notes folder")
-        val file = fileFor(record.key)
-        val temp = File(directory, "${file.name}.tmp")
-        temp.writeText(localJson.encodeToString(record))
-        if (!temp.renameTo(file)) { temp.copyTo(file, overwrite = true); temp.delete() }
-    }
-
-    suspend fun unpin(key: String) = withContext(Dispatchers.IO) { fileFor(key).delete(); Unit }
-}
-
-private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
     for (pending in store.all()) {
         if (pending.neverSync || pending.content.toByteArray(Charsets.UTF_8).size >= MAX_REMOTE_NOTE_BYTES) continue
         try {
@@ -377,10 +612,46 @@ private suspend fun syncPending(api: MemosApi, store: OfflineMemoStore) {
                 api.update(Memo(name = pending.targetName, content = pending.content), listOf("content"))
             }
             store.remove(pending.id)
+            uploaded++
         } catch (_: Exception) {
             break
         }
     }
+
+    for (cached in cachedStore.all()) {
+        if (!cached.dirty) continue
+        if (cached.content.toByteArray(Charsets.UTF_8).size >= MAX_REMOTE_NOTE_BYTES) continue
+        try {
+            val currentServer = runCatching { api.getMemo(cached.serverName) }.getOrNull()
+            if (currentServer != null &&
+                cached.baseUpdateTime.isNotBlank() &&
+                currentServer.updateTime.isNotBlank() &&
+                currentServer.updateTime != cached.baseUpdateTime &&
+                currentServer.content != cached.content
+            ) {
+                cachedStore.markConflict(cached.serverName, currentServer.content, currentServer.updateTime)
+                conflicts++
+                continue
+            }
+            val mask = mutableListOf("content", "visibility", "location")
+            if (cached.space != currentServer?.space) mask += "space"
+            val updated = api.update(
+                Memo(
+                    name = cached.serverName,
+                    content = cached.content,
+                    visibility = cached.visibility,
+                    space = cached.space,
+                    location = cached.location
+                ),
+                mask
+            )
+            cachedStore.replaceResolved(updated.copy(attachments = cached.attachments))
+            uploaded++
+        } catch (_: Exception) {
+            break
+        }
+    }
+    return SyncSummary(uploaded, conflicts)
 }
 
 @Composable
@@ -394,13 +665,14 @@ private fun MemosApp(
     val scope = rememberCoroutineScope()
     val settings = remember { SecureSettings(context) }
     val offlineStore = remember { OfflineMemoStore(context) }
-    val pinnedStore = remember { PinnedStore(context) }
+    val cachedStore = remember { CachedMemoStore(context) }
+    val draftStore = remember { DraftStore(context) }
+    val persistentMediaDir = remember { File(context.filesDir, "cached_media").also { it.mkdirs() } }
     val featureIndex = remember { PrivateFeatureIndex(context) }
     val cachedFeatureIndex = remember { featureIndex.read() }
     val saved = remember { settings.read() }
     val hasSavedConfig = saved.first.isNotBlank() && saved.second.isNotBlank()
 
-    var pinned by remember { mutableStateOf<List<PinnedRecord>>(emptyList()) }
     var uploadTransfer by remember { mutableStateOf<Transfer?>(null) }
     var stagedAttachments by remember { mutableStateOf<List<Attachment>>(emptyList()) }
     var localMode by remember { mutableStateOf(settings.isLocalMode()) }
@@ -430,6 +702,7 @@ private fun MemosApp(
     var activeMentionFilter by remember { mutableStateOf("") }
 
     var searchQuery by remember { mutableStateOf("") }
+    var searchRefreshTick by remember { mutableIntStateOf(0) }
     var onlineSearchResults by remember { mutableStateOf<List<Memo>?>(null) }
     var onlineSearchBusy by remember { mutableStateOf(false) }
     var onlineSearchError by remember { mutableStateOf("") }
@@ -443,6 +716,8 @@ private fun MemosApp(
     var parentMemo by remember { mutableStateOf<Memo?>(null) }
     var linkPreviews by remember { mutableStateOf<List<LinkMetadata>>(emptyList()) }
     var editing by remember { mutableStateOf(true) }
+    var pendingDraftPrompt by remember { mutableStateOf<DraftRecord?>(null) }
+    var conflictDialogMemo by remember { mutableStateOf<Memo?>(null) }
 
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(hasSavedConfig) }
@@ -451,6 +726,13 @@ private fun MemosApp(
     var sseEnabled by remember { mutableStateOf(settings.sseEnabled()) }
     var pollingFallback by remember { mutableStateOf(settings.pollingFallback()) }
     var autoInsertMd by remember { mutableStateOf(settings.autoInsertAttachmentMarkdown()) }
+    var autoCacheAllNotes by remember { mutableStateOf(settings.autoCacheAllNotes()) }
+    var autoSaveDrafts by remember { mutableStateOf(settings.autoSaveDrafts()) }
+    var cachedNoteCount by remember { mutableIntStateOf(0) }
+    var pendingEditCount by remember { mutableIntStateOf(0) }
+    var conflictCount by remember { mutableIntStateOf(0) }
+    var cacheBytes by remember { mutableLongStateOf(0L) }
+    var hasSavedDraft by remember { mutableStateOf(draftStore.read() != null) }
     var pendingOAuth by remember { mutableStateOf<PendingOAuthState?>(null) }
     var pendingOAuthForLink by remember { mutableStateOf(false) }
     var sharedMemoPreview by remember { mutableStateOf<Memo?>(null) }
@@ -487,17 +769,27 @@ private fun MemosApp(
         )
     }
 
-    val mediaLoader = remember(api) {
-        val dir = File(context.cacheDir, "attachments")
-        if (api == null) null
-        else MediaLoader(
-            cached = { api.cachedAttachment(it, dir) },
-            stream = { api.attachmentStream(it) },
-            downloadTracked = { a, progress -> api.downloadAttachment(a, dir, progress) },
-            thumbnail = { api.fetchThumbnailBitmap(it, dir) },
-            motionStream = { api.motionStream(it) },
-            downloadMotion = { api.downloadMotionClip(it, dir) }
-        )
+    val mediaLoader = remember(api, base, offlineMode, localMode) {
+        val dir = persistentMediaDir
+        if (api != null && !offlineMode && !localMode) {
+            MediaLoader(
+                cached = { api.cachedAttachment(it, dir) },
+                stream = { api.attachmentStream(it) },
+                downloadTracked = { a, progress ->
+                    api.downloadAttachment(a, dir, progress).also { trimMediaCache(dir) }
+                },
+                thumbnail = { api.fetchThumbnailBitmap(it, dir) },
+                motionStream = { api.motionStream(it) },
+                downloadMotion = { api.downloadMotionClip(it, dir).also { trimMediaCache(dir) } }
+            )
+        } else {
+            MediaLoader(
+                cached = { findCachedAttachmentFile(it, dir) },
+                stream = { MediaStream("", emptyMap()) },
+                downloadTracked = { a, _ -> findCachedAttachmentFile(a, dir) ?: error("Not cached offline") },
+                thumbnail = { loadOfflineCachedThumbnail(it, base, dir) }
+            )
+        }
     }
 
     val sseClient = remember(api, base, pat, user?.username) {
@@ -518,12 +810,48 @@ private fun MemosApp(
         return parts.joinToString(" && ").takeIf { it.isNotBlank() }
     }
 
+    suspend fun refreshCacheStats() {
+        val allCached = cachedStore.all()
+        val allOffline = offlineStore.all()
+        cachedNoteCount = allCached.size
+        pendingEditCount = allCached.count { it.dirty } + allOffline.size
+        conflictCount = allCached.count { it.syncConflict }
+        val mediaBytes = withContext(Dispatchers.IO) {
+            persistentMediaDir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+        }
+        cacheBytes = cachedStore.sizeBytes() + mediaBytes
+        hasSavedDraft = draftStore.read() != null
+    }
+
+    fun updateMemoInLists(updated: Memo) {
+        memos = memos.map { if (it.name == updated.name || (updated.offlineId != null && it.offlineId == updated.offlineId)) updated else it }
+        onlineSearchResults = onlineSearchResults?.let { list ->
+            list.map { if (it.name == updated.name || (updated.offlineId != null && it.offlineId == updated.offlineId)) updated else it }
+        }
+        if (searchQuery.isNotBlank()) searchRefreshTick++
+    }
+
+    fun removeMemoFromLists(memo: Memo) {
+        memos = memos.filterNot {
+            (memo.name.isNotBlank() && it.name == memo.name) || (memo.offlineId != null && it.offlineId == memo.offlineId)
+        }
+        onlineSearchResults = onlineSearchResults?.filterNot {
+            (memo.name.isNotBlank() && it.name == memo.name) || (memo.offlineId != null && it.offlineId == memo.offlineId)
+        }
+        if (searchQuery.isNotBlank()) searchRefreshTick++
+    }
+
     suspend fun loadRemoteState(clientApi: MemosApi, verifiedUser: User) {
         val filter = buildListFilter()
         val remote = clientApi.list(filter = filter, state = archiveState)
+        if (autoCacheAllNotes) {
+            cachedStore.upsertAllFromServer(remote)
+        }
+        val cachedList = cachedStore.all()
         memos = if (archiveState == "NORMAL" && activeSpaceFilter == null && activeCelFilter.isBlank()) {
-            mergeMemos(remote, offlineStore.all())
+            mergeMemos(remote, offlineStore.all(), cachedList)
         } else remote
+        refreshCacheStats()
         createdAtByMemo = remote.filter { it.name.isNotBlank() && it.createTime.isNotBlank() }.associate { it.name to it.createTime }
         val statsFilter = when (activeSpaceFilter) {
             null, "__personal__" -> "parent == null"
@@ -569,6 +897,15 @@ private fun MemosApp(
     }
 
     fun openEditorForMemo(memo: Memo, startEditing: Boolean) {
+        if (memo.hasConflict) {
+            conflictDialogMemo = memo
+        }
+        if (!memo.offlineOnly && memo.name.startsWith("memos/") && !localMode) {
+            scope.launch {
+                cachedStore.upsertFromServer(memo)
+                refreshCacheStats()
+            }
+        }
         selected = memo
         draft = TextFieldValue(memo.content, TextRange(memo.content.length))
         draftVisibility = memo.visibility.ifBlank { generalSetting.memoVisibility.ifBlank { "PRIVATE" } }
@@ -577,6 +914,12 @@ private fun MemosApp(
         draftLocation = memo.location
         editing = startEditing
         error = ""
+
+        val key = if (memo.name.isBlank() && memo.offlineId == null) "new" else memoKey(memo)
+        val savedDraft = if (autoSaveDrafts) draftStore.read() else null
+        if (savedDraft != null && savedDraft.key == key && savedDraft.content.isNotBlank() && savedDraft.content != memo.content) {
+            pendingDraftPrompt = savedDraft
+        }
     }
 
     // Handle OAuth callback redirect
@@ -657,39 +1000,65 @@ private fun MemosApp(
             linkPreviews = emptyList()
         }
     }
-    LaunchedEffect(Unit) { pinned = runCatching { pinnedStore.all() }.getOrDefault(emptyList()) }
+
+    // Auto-save unsaved typing drafts cleanly
+    LaunchedEffect(selected?.name, selected?.offlineId, draft.text, draftVisibility, draftSpace, draftLocation, autoSaveDrafts) {
+        val cur = selected ?: return@LaunchedEffect
+        if (!autoSaveDrafts) return@LaunchedEffect
+        val key = if (cur.name.isBlank() && cur.offlineId == null) "new" else memoKey(cur)
+        val changed = draft.text != cur.content || draftVisibility != cur.visibility || draftSpace != cur.space || draftLocation != cur.location
+        if (!changed || (cur.name.isBlank() && cur.offlineId == null && draft.text.isBlank())) return@LaunchedEffect
+        delay(550)
+        draftStore.save(
+            DraftRecord(
+                key = key,
+                serverName = cur.name.takeIf { it.startsWith("memos/") },
+                offlineId = cur.offlineId,
+                content = draft.text,
+                visibility = draftVisibility,
+                space = draftSpace,
+                location = draftLocation,
+                baseContent = cur.content
+            )
+        )
+        hasSavedDraft = true
+    }
 
     // Initial startup sync
     LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { runCatching { File(context.filesDir, "pinned_notes").deleteRecursively() } }
         val pending = offlineStore.all()
+        val cached = cachedStore.all()
+        refreshCacheStats()
         if (localMode) {
             memos = pending.map { it.toMemo() }
             user = User(name = "users/local", username = "Local", displayName = "On this device")
             offlineMode = true
             busy = false
-        } else if (pending.isNotEmpty()) {
-            memos = pending.map { it.toMemo() }
-            if (hasSavedConfig) user = User(username = "Offline")
-            offlineMode = true
-            busy = false
-        }
-        if (hasSavedConfig && !localMode && (pending.isNotEmpty() || settings.deferNetworkUntilRefresh())) {
+        } else if (hasSavedConfig && (pending.isNotEmpty() || cached.any { it.dirty } || settings.deferNetworkUntilRefresh())) {
+            memos = mergeMemos(emptyList(), pending, cached)
             user = User(username = "Offline")
             offlineMode = true
             busy = false
-        } else if (hasSavedConfig && !localMode && api != null) {
+        } else if (hasSavedConfig && api != null) {
             try {
                 val verified = api.verify()
                 user = verified
+                val sync = syncPending(api, offlineStore, cachedStore)
                 loadRemoteState(api, verified)
                 offlineMode = false
                 settings.setDeferNetworkUntilRefresh(false)
+                if (sync.conflicts > 0) {
+                    Toast.makeText(context, "${sync.conflicts} cached note conflict(s) need review", Toast.LENGTH_LONG).show()
+                }
             } catch (e: Exception) {
                 if (e is MemosException && (e.httpCode == 401 || e.grpcCode == 16)) {
                     handleUnauthenticated(friendlyMessage(e))
                 } else {
-                    error = if (pending.isNotEmpty()) "Server unavailable. Device-saved notes are shown here. Tap Refresh to sync."
-                    else friendlyMessage(e)
+                    memos = mergeMemos(emptyList(), pending, cached)
+                    error = if (pending.isNotEmpty() || cached.isNotEmpty()) {
+                        "Server unavailable. Cached & device notes are shown here. Tap Refresh to sync."
+                    } else friendlyMessage(e)
                     user = User(username = "Offline")
                     offlineMode = true
                     if (isServerOfflineFailure(e)) settings.setDeferNetworkUntilRefresh(true)
@@ -743,25 +1112,33 @@ private fun MemosApp(
     }
     DisposableEffect(sseClient) { onDispose { sseClient?.stop() } }
 
-    // Online search debounce
-    LaunchedEffect(searchQuery, user?.username, base, pat, localMode, offlineMode, activeSpaceFilter, archiveState) {
+    // Online search debounce (re-runs on query/scope changes and searchRefreshTick)
+    LaunchedEffect(searchQuery, user?.username, base, pat, localMode, offlineMode, activeSpaceFilter, archiveState, searchRefreshTick) {
         val query = searchQuery.trim()
-        onlineSearchResults = null
-        onlineSearchError = ""
         if (query.isBlank() || api == null || user == null || localMode || offlineMode) {
+            onlineSearchResults = null
+            onlineSearchError = ""
             onlineSearchBusy = false
         } else {
-            delay(400)
+            delay(350)
             onlineSearchBusy = true
+            onlineSearchError = ""
             try {
-                onlineSearchResults = api.search(query, buildListFilter(), archiveState)
+                val hits = api.search(query, buildListFilter(), archiveState)
+                onlineSearchResults = hits
+                if (autoCacheAllNotes) {
+                    cachedStore.upsertAllFromServer(hits)
+                    refreshCacheStats()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (searchQuery.trim() == query) {
-                    onlineSearchError = "Online search unavailable; showing local matches. ${friendlyMessage(e)}".trim()
+                    onlineSearchResults = null
+                    onlineSearchError = "Online search unavailable; showing local & cached matches. ${friendlyMessage(e)}".trim()
                     if (isServerOfflineFailure(e)) {
                         offlineMode = true
+                        memos = mergeMemos(emptyList(), offlineStore.all(), cachedStore.all())
                         settings.setDeferNetworkUntilRefresh(true)
                     }
                 }
@@ -789,7 +1166,10 @@ private fun MemosApp(
                 runCatching {
                     val fresh = api.getMemo(cur.name)
                     val atts = runCatching { api.attachments(cur.name) }.getOrDefault(fresh.attachments)
-                    selected = fresh.copy(attachments = atts)
+                    val hydrated = fresh.copy(attachments = atts)
+                    cachedStore.upsertFromServer(hydrated)
+                    refreshCacheStats()
+                    selected = hydrated
                 }
             }
         }
@@ -820,7 +1200,30 @@ private fun MemosApp(
         }
     }
 
+    fun flushDraftBeforeExit() {
+        val cur = selected ?: return
+        if (!autoSaveDrafts) return
+        val key = if (cur.name.isBlank() && cur.offlineId == null) "new" else memoKey(cur)
+        val changed = draft.text != cur.content || draftVisibility != cur.visibility || draftSpace != cur.space || draftLocation != cur.location
+        if (changed && (draft.text.isNotBlank() || cur.content.isNotBlank())) {
+            draftStore.save(
+                DraftRecord(
+                    key = key,
+                    serverName = cur.name.takeIf { it.startsWith("memos/") },
+                    offlineId = cur.offlineId,
+                    content = draft.text,
+                    visibility = draftVisibility,
+                    space = draftSpace,
+                    location = draftLocation,
+                    baseContent = cur.content
+                )
+            )
+            hasSavedDraft = true
+        }
+    }
+
     BackHandler(enabled = selected != null) {
+        flushDraftBeforeExit()
         selected = null
         error = ""
     }
@@ -912,8 +1315,10 @@ private fun MemosApp(
                             scope.launch {
                                 runCatching {
                                     val updated = api.update(cur.copy(visibility = newVis), listOf("visibility"))
-                                    selected = updated.copy(attachments = cur.attachments)
-                                    memos = memos.map { if (it.name == updated.name) updated else it }
+                                    val hydrated = updated.copy(attachments = cur.attachments)
+                                    cachedStore.upsertFromServer(hydrated)
+                                    selected = hydrated
+                                    updateMemoInLists(hydrated)
                                 }.onFailure { Toast.makeText(context, friendlyMessage(it), Toast.LENGTH_LONG).show() }
                             }
                         }
@@ -927,8 +1332,10 @@ private fun MemosApp(
                             scope.launch {
                                 runCatching {
                                     val updated = api.update(cur.copy(space = newSpace, visibility = draftVisibility), listOf("space", "visibility"))
-                                    selected = updated.copy(attachments = cur.attachments)
-                                    memos = memos.map { if (it.name == updated.name) updated else it }
+                                    val hydrated = updated.copy(attachments = cur.attachments)
+                                    cachedStore.upsertFromServer(hydrated)
+                                    selected = hydrated
+                                    updateMemoInLists(hydrated)
                                 }.onFailure { Toast.makeText(context, friendlyMessage(it), Toast.LENGTH_LONG).show() }
                             }
                         }
@@ -942,9 +1349,20 @@ private fun MemosApp(
                             scope.launch {
                                 runCatching {
                                     val updated = api.update(cur.copy(pinned = next), listOf("pinned"))
-                                    selected = updated.copy(attachments = cur.attachments)
-                                    memos = memos.map { if (it.name == updated.name) updated else it }
+                                    val hydrated = updated.copy(attachments = cur.attachments)
+                                    cachedStore.upsertFromServer(hydrated)
+                                    selected = hydrated
+                                    updateMemoInLists(hydrated)
                                 }.onFailure { Toast.makeText(context, friendlyMessage(it), Toast.LENGTH_LONG).show() }
+                            }
+                        } else if (cur != null && cur.name.startsWith("memos/") && (offlineMode || cur.fromCache)) {
+                            scope.launch {
+                                val toggled = cachedStore.toggleOfflinePin(cur.name)
+                                if (toggled != null) {
+                                    val m = toggled.toMemo()
+                                    selected = m
+                                    updateMemoInLists(m)
+                                }
                             }
                         }
                     },
@@ -955,6 +1373,8 @@ private fun MemosApp(
                             scope.launch {
                                 runCatching {
                                     api.update(cur.copy(state = nextState), listOf("state"))
+                                    cachedStore.remove(cur.name)
+                                    removeMemoFromLists(cur)
                                     selected = null
                                     user?.let { loadRemoteState(api, it) }
                                     Toast.makeText(context, if (nextState == "ARCHIVED") "Archived" else "Restored", Toast.LENGTH_SHORT).show()
@@ -970,8 +1390,10 @@ private fun MemosApp(
                             scope.launch {
                                 runCatching {
                                     val updated = api.update(cur.copy(location = newLoc), listOf("location"))
-                                    selected = updated.copy(attachments = cur.attachments)
-                                    memos = memos.map { if (it.name == updated.name) updated else it }
+                                    val hydrated = updated.copy(attachments = cur.attachments)
+                                    cachedStore.upsertFromServer(hydrated)
+                                    selected = hydrated
+                                    updateMemoInLists(hydrated)
                                 }.onFailure { Toast.makeText(context, friendlyMessage(it), Toast.LENGTH_LONG).show() }
                             }
                         }
@@ -1002,8 +1424,10 @@ private fun MemosApp(
                                 scope.launch {
                                     runCatching {
                                         val updated = api.update(cur.copy(content = updatedText), listOf("content"))
-                                        selected = updated.copy(attachments = cur.attachments)
-                                        memos = memos.map { if (it.name == updated.name) updated else it }
+                                        val hydrated = updated.copy(attachments = cur.attachments)
+                                        cachedStore.upsertFromServer(hydrated)
+                                        selected = hydrated
+                                        updateMemoInLists(hydrated)
                                     }.onFailure { Toast.makeText(context, friendlyMessage(it), Toast.LENGTH_LONG).show() }
                                 }
                             }
@@ -1019,8 +1443,10 @@ private fun MemosApp(
                                     if (existing != null) api.deleteReaction(existing.name)
                                     else api.upsertReaction(cur.name, emoji)
                                     val freshReactions = api.listReactions(cur.name)
-                                    selected = cur.copy(reactions = freshReactions)
-                                    memos = memos.map { if (it.name == cur.name) it.copy(reactions = freshReactions) else it }
+                                    val updatedCur = cur.copy(reactions = freshReactions)
+                                    cachedStore.upsertFromServer(updatedCur)
+                                    selected = updatedCur
+                                    updateMemoInLists(updatedCur)
                                 }.onFailure { Toast.makeText(context, friendlyMessage(it), Toast.LENGTH_LONG).show() }
                             }
                         }
@@ -1090,7 +1516,7 @@ private fun MemosApp(
                                 val updated = api.renameAttachment(att, newName)
                                 val renamed = att.copy(filename = updated.filename.ifBlank { newName })
                                 val swap: (Attachment) -> Attachment = { if (it.name == att.name) renamed else it }
-                                api.forgetCached(listOf(att), File(context.cacheDir, "attachments"))
+                                api.forgetCached(listOf(att), persistentMediaDir)
                                 selected = selected?.let { it.copy(attachments = it.attachments.map(swap)) }
                                 memos = memos.map { m -> if (m.attachments.any { it.name == att.name }) m.copy(attachments = m.attachments.map(swap)) else m }
                                 stagedAttachments = stagedAttachments.map(swap)
@@ -1108,7 +1534,7 @@ private fun MemosApp(
                             try {
                                 api.deleteAttachments(doomed.map { it.name })
                                 val gone = doomed.map { it.name }.toSet()
-                                api.forgetCached(doomed, File(context.cacheDir, "attachments"))
+                                api.forgetCached(doomed, persistentMediaDir)
                                 selected = selected?.let { it.copy(attachments = it.attachments.filter { a -> a.name !in gone }) }
                                 memos = memos.map { m -> if (m.attachments.any { it.name in gone }) m.copy(attachments = m.attachments.filter { a -> a.name !in gone }) else m }
                                 stagedAttachments = stagedAttachments.filter { it.name !in gone }
@@ -1117,6 +1543,26 @@ private fun MemosApp(
                             } catch (e: Exception) {
                                 Toast.makeText(context, "Delete failed: ${friendlyMessage(e)}", Toast.LENGTH_LONG).show()
                             }
+                        }
+                    },
+                    onDownloadAttachments = { items ->
+                        scope.launch {
+                            var savedCount = 0
+                            var lastErr = ""
+                            for (att in items) {
+                                runCatching {
+                                    val file = mediaLoader.download(att)
+                                    val mime = att.type.ifBlank { "application/octet-stream" }
+                                    val ok = withContext(Dispatchers.IO) { saveToDownloads(context, file, att.filename.ifBlank { "attachment" }, mime) }
+                                    if (ok) savedCount++
+                                }.onFailure { lastErr = friendlyMessage(it) }
+                            }
+                            val msg = when {
+                                savedCount > 0 && lastErr.isBlank() -> "Downloaded $savedCount file(s) to Downloads/umeos"
+                                savedCount > 0 -> "Downloaded $savedCount/${items.size} file(s) ($lastErr)"
+                                else -> "Download failed: $lastErr"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                         }
                     },
                     comments = CommentsUi(
@@ -1159,28 +1605,47 @@ private fun MemosApp(
                             }
                         }
                     ),
-                    media = mediaLoader ?: MediaLoader({ null }, { MediaStream("", emptyMap()) }, { _, _ -> error("Offline") }),
-                    onBack = { selected = null; error = "" },
+                    media = mediaLoader,
+                    mediaCacheDir = persistentMediaDir,
+                    isOfflineMedia = offlineMode || localMode || api == null,
+                    onBack = { flushDraftBeforeExit(); selected = null; error = "" },
                     onSave = {
                         run {
+                            draftStore.clear()
+                            hasSavedDraft = false
                             val current = selected
                             val existingPending = current?.offlineId?.let { offlineStore.find(it) }
                             val targetName = existingPending?.targetName
-                                ?: current?.takeIf { !it.offlineOnly && it.name.startsWith("memos/") }?.name
+                                ?: current?.takeIf { it.name.startsWith("memos/") }?.name
                             val neverSync = existingPending?.neverSync == true || current?.neverSync == true ||
                                 draft.text.toByteArray(Charsets.UTF_8).size >= MAX_REMOTE_NOTE_BYTES
                             if (localMode || offlineMode || api == null) {
-                                offlineStore.put(
-                                    draft.text, targetName, current?.offlineId, neverSync = neverSync,
-                                    createdAt = existingPending?.createdAt ?: current?.createTime.orEmpty(),
-                                    visibility = draftVisibility, space = draftSpace
-                                )
-                                memos = mergeMemos(memos, offlineStore.all())
-                                selected = null
-                                error = when {
-                                    neverSync -> "Saved locally. This note is 9 KiB or larger and will never be sent to the server."
-                                    localMode -> "Saved locally. Sign in, then tap Refresh to sync notes up to 9 KiB."
-                                    else -> "Saved locally. Tap Refresh when the server is online to sync notes up to 9 KiB."
+                                if (!localMode && targetName != null && targetName.startsWith("memos/") && current != null) {
+                                    // Existing cached server memo edited while offline: save back into CachedMemoStore under the same server ID!
+                                    val rec = cachedStore.saveOfflineEdit(current, draft.text, draftVisibility, draftSpace, draftLocation)
+                                    val edited = rec.toMemo()
+                                    memos = mergeMemos(memos.filterNot { it.name == targetName }, offlineStore.all(), cachedStore.all())
+                                    updateMemoInLists(edited)
+                                    refreshCacheStats()
+                                    selected = null
+                                    error = if (neverSync) "Saved in cache (9 KiB+ notes stay on this device)."
+                                    else "Edited offline. Will sync to server ID when back online."
+                                } else {
+                                    offlineStore.put(
+                                        draft.text, targetName, current?.offlineId, neverSync = neverSync,
+                                        createdAt = existingPending?.createdAt ?: current?.createTime.orEmpty(),
+                                        visibility = draftVisibility, space = draftSpace,
+                                        pinned = if (localMode) draftPinned else false
+                                    )
+                                    val allOff = offlineStore.all()
+                                    memos = if (localMode) allOff.map { it.toMemo() } else mergeMemos(memos, allOff, cachedStore.all())
+                                    refreshCacheStats()
+                                    selected = null
+                                    error = when {
+                                        neverSync -> "Saved locally. This note is 9 KiB or larger and will never be sent to the server."
+                                        localMode -> "Saved on this device."
+                                        else -> "Saved locally. Tap Refresh when the server is online to sync notes up to 9 KiB."
+                                    }
                                 }
                             } else if (neverSync) {
                                 offlineStore.put(
@@ -1188,7 +1653,8 @@ private fun MemosApp(
                                     createdAt = existingPending?.createdAt ?: current?.createTime.orEmpty(),
                                     visibility = draftVisibility, space = draftSpace
                                 )
-                                memos = mergeMemos(memos, offlineStore.all())
+                                memos = mergeMemos(memos, offlineStore.all(), cachedStore.all())
+                                refreshCacheStats()
                                 selected = null
                                 error = "Saved locally. This note is 9 KiB or larger and will never be sent to the server."
                             } else {
@@ -1241,7 +1707,8 @@ private fun MemosApp(
                                 }
                                 selected = null
                                 if (saveFailure != null) {
-                                    memos = mergeMemos(memos, offlineStore.all())
+                                    memos = mergeMemos(memos, offlineStore.all(), cachedStore.all())
+                                    refreshCacheStats()
                                     offlineMode = isServerOfflineFailure(saveFailure)
                                     if (offlineMode) settings.setDeferNetworkUntilRefresh(true)
                                     error = if (offlineMode) {
@@ -1252,24 +1719,22 @@ private fun MemosApp(
                                 } else if (savedRemote != null) {
                                     val savedMemo = savedRemote.copy(
                                         attachments = linkedAttachments ?: current?.attachments.orEmpty(),
-                                        offlineId = null, offlineOnly = false, neverSync = false
+                                        offlineId = null, offlineOnly = false, neverSync = false,
+                                        fromCache = true
                                     )
-                                    memos = listOf(savedMemo) + memos.filterNot { it.name == savedMemo.name }
+                                    cachedStore.replaceResolved(savedMemo)
+                                    val updatedList = listOf(savedMemo) + memos.filterNot { it.name == savedMemo.name }
+                                    memos = updatedList
+                                    updateMemoInLists(savedMemo)
                                     val updatedCreated = savedMemo.createTime.ifBlank { Instant.now().toString() }
                                     createdAtByMemo = createdAtByMemo + (savedMemo.name to updatedCreated)
                                     user?.let { u ->
                                         tagCounts = runCatching { api.tagCounts(u.username) }.getOrDefault(tagCounts)
                                     }
                                     featureIndex.save(memos.filterNot { it.offlineOnly }, tagCounts)
-                                    onlineSearchResults = null
+                                    refreshCacheStats()
                                     error = ""
                                 }
-                            }
-                            val pinKey = current?.let { memoKey(it) }
-                            if (pinKey != null && pinned.any { it.key == pinKey }) {
-                                val old = pinned.first { it.key == pinKey }
-                                runCatching { pinnedStore.pin(old.copy(content = draft.text)) }
-                                pinned = pinnedStore.all()
                             }
                         }
                     }
@@ -1280,8 +1745,7 @@ private fun MemosApp(
                     api = api,
                     media = mediaLoader,
                     localMode = localMode,
-                    memos = if (offlineMode || localMode) memos + pinned.filter { p -> p.key.startsWith("memos/") && memos.none { memoKey(it) == p.key } }.map { it.toMemo() } else memos,
-                    pinnedKeys = pinned.map { it.key }.toSet() + memos.filter { it.pinned }.map { memoKey(it) }.toSet(),
+                    memos = memos,
                     generalSetting = generalSetting,
                     editorSetting = editorSetting,
                     tagsSetting = tagsSetting,
@@ -1311,9 +1775,38 @@ private fun MemosApp(
                     sseConnected = sseConnected,
                     pollingFallback = pollingFallback,
                     autoInsertAttachmentMd = autoInsertMd,
+                    autoCacheAllNotes = autoCacheAllNotes,
+                    autoSaveDrafts = autoSaveDrafts,
+                    cachedNoteCount = cachedNoteCount,
+                    pendingEditCount = pendingEditCount,
+                    conflictCount = conflictCount,
+                    cacheBytes = cacheBytes,
+                    hasSavedDraft = hasSavedDraft,
                     onToggleSse = { enabled -> sseEnabled = enabled; settings.setSseEnabled(enabled) },
                     onTogglePolling = { enabled -> pollingFallback = enabled; settings.setPollingFallback(enabled) },
                     onToggleAutoInsertMd = { enabled -> autoInsertMd = enabled; settings.setAutoInsertAttachmentMarkdown(enabled) },
+                    onToggleAutoCacheAllNotes = { enabled -> autoCacheAllNotes = enabled; settings.setAutoCacheAllNotes(enabled) },
+                    onToggleAutoSaveDrafts = { enabled -> autoSaveDrafts = enabled; settings.setAutoSaveDrafts(enabled) },
+                    onClearUnmodifiedCache = {
+                        scope.launch {
+                            cachedStore.clearUnmodified()
+                            withContext(Dispatchers.IO) {
+                                persistentMediaDir.listFiles()?.forEach { it.delete() }
+                            }
+                            ThumbnailCache.clear()
+                            refreshCacheStats()
+                            if (offlineMode && !localMode) {
+                                memos = mergeMemos(emptyList(), offlineStore.all(), cachedStore.all())
+                            }
+                            Toast.makeText(context, "Unmodified cache cleared", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onDiscardSavedDraft = {
+                        draftStore.clear()
+                        hasSavedDraft = false
+                        pendingDraftPrompt = null
+                        Toast.makeText(context, "Saved draft discarded", Toast.LENGTH_SHORT).show()
+                    },
                     onUserUpdated = { user = it },
                     onGeneralSettingUpdated = { generalSetting = it },
                     onEditorSettingUpdated = { editorSetting = it },
@@ -1325,10 +1818,16 @@ private fun MemosApp(
                         pendingOAuth = pending
                     },
                     onOpenMemoName = { memoName ->
-                        if (api != null) run {
+                        if (api != null && !offlineMode && !localMode) run {
                             val m = api.getMemo(memoName)
                             val atts = runCatching { api.attachments(memoName) }.getOrDefault(m.attachments)
                             openEditorForMemo(m.copy(attachments = atts), startEditing = false)
+                        } else {
+                            scope.launch {
+                                val cached = cachedStore.find(memoName)?.toMemo()
+                                if (cached != null) openEditorForMemo(cached, startEditing = false)
+                                else Toast.makeText(context, "Memo not in offline cache", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     },
                     onOpenSharedToken = { rawToken ->
@@ -1338,18 +1837,28 @@ private fun MemosApp(
                     },
                     onTogglePin = { memo ->
                         scope.launch {
-                            val key = memoKey(memo)
                             if (!memo.offlineOnly && memo.name.startsWith("memos/") && api != null && !localMode && !offlineMode) {
                                 runCatching {
                                     val updated = api.update(memo.copy(pinned = !memo.pinned), listOf("pinned"))
-                                    memos = memos.map { if (it.name == updated.name) updated else it }
+                                    val hydrated = updated.copy(attachments = memo.attachments)
+                                    cachedStore.upsertFromServer(hydrated)
+                                    updateMemoInLists(hydrated)
                                 }.onFailure { Toast.makeText(context, "Pin failed: ${friendlyMessage(it)}", Toast.LENGTH_LONG).show() }
-                            } else {
-                                runCatching {
-                                    if (pinned.any { it.key == key }) pinnedStore.unpin(key)
-                                    else pinnedStore.pin(PinnedRecord(key, memo.content, System.currentTimeMillis().toString(), memo.createTime, memo.visibility))
-                                    pinned = pinnedStore.all()
-                                }.onFailure { Toast.makeText(context, "Pin failed: ${friendlyMessage(it)}", Toast.LENGTH_LONG).show() }
+                            } else if (memo.name.startsWith("memos/") && !localMode) {
+                                val toggled = cachedStore.toggleOfflinePin(memo.name)
+                                if (toggled != null) {
+                                    updateMemoInLists(toggled.toMemo())
+                                }
+                            } else if (localMode && memo.offlineId != null) {
+                                val existing = offlineStore.find(memo.offlineId)
+                                if (existing != null) {
+                                    val savedRec = offlineStore.put(
+                                        existing.content, existing.targetName, existing.id,
+                                        existing.neverSync, existing.createdAt, existing.visibility, existing.space,
+                                        pinned = !existing.pinned
+                                    )
+                                    updateMemoInLists(savedRec.toMemo())
+                                }
                             }
                         }
                     },
@@ -1358,6 +1867,8 @@ private fun MemosApp(
                             val nextState = if (memo.state == "ARCHIVED") "NORMAL" else "ARCHIVED"
                             run {
                                 api.update(memo.copy(state = nextState), listOf("state"))
+                                cachedStore.remove(memo.name)
+                                removeMemoFromLists(memo)
                                 user?.let { loadRemoteState(api, it) }
                             }
                         }
@@ -1390,42 +1901,55 @@ private fun MemosApp(
                             try {
                                 val verified = api.verify()
                                 user = verified
-                                syncPending(api, offlineStore)
+                                val sync = syncPending(api, offlineStore, cachedStore)
                                 loadRemoteState(api, verified)
-                                if (searchQuery.isNotBlank()) onlineSearchResults = api.search(searchQuery, buildListFilter(), archiveState)
+                                if (searchQuery.isNotBlank()) searchRefreshTick++
                                 offlineMode = false
                                 settings.setDeferNetworkUntilRefresh(false)
+                                if (sync.conflicts > 0) {
+                                    Toast.makeText(context, "${sync.conflicts} conflict(s) detected on cached edits", Toast.LENGTH_LONG).show()
+                                }
                             } catch (e: Exception) {
                                 offlineMode = isServerOfflineFailure(e)
-                                if (offlineMode) settings.setDeferNetworkUntilRefresh(true)
+                                if (offlineMode) {
+                                    settings.setDeferNetworkUntilRefresh(true)
+                                    memos = mergeMemos(emptyList(), offlineStore.all(), cachedStore.all())
+                                }
                                 throw e
                             }
                         }
                     },
                     onDelete = { memo ->
                         run {
-                            if (localMode && memo.offlineOnly) {
-                                memo.offlineId?.let { offlineStore.remove(it) }
+                            if (localMode && memo.offlineId != null) {
+                                offlineStore.remove(memo.offlineId)
                                 memos = offlineStore.all().map { it.toMemo() }
-                            } else if (memo.offlineOnly) {
-                                val pending = memo.offlineId?.let { offlineStore.find(it) }
+                                removeMemoFromLists(memo)
+                            } else if (memo.offlineId != null) {
+                                val pending = offlineStore.find(memo.offlineId)
                                 if (pending?.neverSync == true) {
-                                    memo.offlineId?.let { offlineStore.remove(it) }
-                                    memos = memos.filterNot { it.offlineId == memo.offlineId }
-                                } else if (pending?.targetName != null && api != null) {
+                                    offlineStore.remove(memo.offlineId)
+                                    removeMemoFromLists(memo)
+                                } else if (pending?.targetName != null && api != null && !offlineMode) {
                                     api.deleteMemo(pending.targetName)
-                                    memo.offlineId?.let { offlineStore.remove(it) }
+                                    offlineStore.remove(memo.offlineId)
+                                    cachedStore.remove(pending.targetName)
+                                    removeMemoFromLists(memo)
                                     user?.let { loadRemoteState(api, it) }
                                 } else {
-                                    memo.offlineId?.let { offlineStore.remove(it) }
-                                    memos = memos.filterNot { it.offlineId == memo.offlineId }
+                                    offlineStore.remove(memo.offlineId)
+                                    removeMemoFromLists(memo)
                                 }
-                            } else if (api != null) {
+                            } else if (api != null && !offlineMode && memo.name.startsWith("memos/")) {
                                 api.deleteMemo(memo.name)
+                                cachedStore.remove(memo.name)
+                                removeMemoFromLists(memo)
                                 user?.let { loadRemoteState(api, it) }
+                            } else if (memo.name.startsWith("memos/")) {
+                                cachedStore.remove(memo.name)
+                                removeMemoFromLists(memo)
                             }
-                            runCatching { pinnedStore.unpin(memoKey(memo)) }
-                            pinned = pinnedStore.all()
+                            refreshCacheStats()
                         }
                     },
                     onSignOut = { revokePatName ->
@@ -1464,6 +1988,91 @@ private fun MemosApp(
         }
     }
 
+    pendingDraftPrompt?.let { dr ->
+        GlassDialog(onDismissRequest = { pendingDraftPrompt = null }) {
+            Text("Restore unsaved draft?", color = G.yellow, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(6.dp))
+            Text(dr.content.take(160), color = G.fg4, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                GlassPillButton("Discard", {
+                    draftStore.clear()
+                    hasSavedDraft = false
+                    pendingDraftPrompt = null
+                }, color = G.red)
+                GlassPillButton("Restore", {
+                    draft = TextFieldValue(dr.content, TextRange(dr.content.length))
+                    draftVisibility = dr.visibility
+                    draftSpace = dr.space
+                    draftLocation = dr.location
+                    editing = true
+                    pendingDraftPrompt = null
+                }, color = G.yellow)
+            }
+        }
+    }
+
+    conflictDialogMemo?.let { cm ->
+        val serverTxt = cm.conflictServerContent.orEmpty()
+        GlassDialog(onDismissRequest = { conflictDialogMemo = null }) {
+            Text("Sync conflict detected", color = G.red, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            Text("This note was edited on the server while you edited it offline.", color = G.fg4, fontSize = 12.sp)
+            Spacer(Modifier.height(8.dp))
+            Text("Your offline version:", color = G.yellow, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(cm.content.take(180), color = G.fg, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().glass(Glass.small).padding(8.dp))
+            Spacer(Modifier.height(6.dp))
+            Text("Latest server version:", color = G.aqua, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(serverTxt.take(180), color = G.fg, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().glass(Glass.small).padding(8.dp))
+            Spacer(Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                GlassPillButton("Keep my offline edit", {
+                    val target = cm
+                    conflictDialogMemo = null
+                    if (api != null) scope.launch {
+                        runCatching {
+                            val updated = api.update(target.copy(content = target.content), listOf("content"))
+                            cachedStore.replaceResolved(updated)
+                            selected = null
+                            user?.let { loadRemoteState(api, it) }
+                            Toast.makeText(context, "Kept your edit", Toast.LENGTH_SHORT).show()
+                        }.onFailure { Toast.makeText(context, friendlyMessage(it), Toast.LENGTH_LONG).show() }
+                    }
+                }, color = G.yellow, modifier = Modifier.fillMaxWidth())
+                GlassPillButton("Keep server version", {
+                    val target = cm
+                    conflictDialogMemo = null
+                    if (api != null) scope.launch {
+                        runCatching {
+                            val fresh = api.getMemo(target.name)
+                            cachedStore.replaceResolved(fresh)
+                            if (selected?.name == target.name) {
+                                selected = fresh
+                                draft = TextFieldValue(fresh.content, TextRange(fresh.content.length))
+                            }
+                            user?.let { loadRemoteState(api, it) }
+                            Toast.makeText(context, "Restored server version", Toast.LENGTH_SHORT).show()
+                        }.onFailure { Toast.makeText(context, friendlyMessage(it), Toast.LENGTH_LONG).show() }
+                    }
+                }, color = G.aqua, modifier = Modifier.fillMaxWidth())
+                GlassPillButton("Keep both (save mine as new note)", {
+                    val target = cm
+                    conflictDialogMemo = null
+                    if (api != null) scope.launch {
+                        runCatching {
+                            api.create(content = target.content, visibility = target.visibility, space = target.space, location = target.location)
+                            val fresh = api.getMemo(target.name)
+                            cachedStore.replaceResolved(fresh)
+                            selected = null
+                            user?.let { loadRemoteState(api, it) }
+                            Toast.makeText(context, "Saved both versions", Toast.LENGTH_SHORT).show()
+                        }.onFailure { Toast.makeText(context, friendlyMessage(it), Toast.LENGTH_LONG).show() }
+                    }
+                }, color = G.green, modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+
     sharedMemoPreview?.let { shared ->
         val blocks = remember(shared.content) { Markdown.parse(shared.content) }
         val listState = rememberLazyListState()
@@ -1488,7 +2097,6 @@ private fun MemoListScreen(
     media: MediaLoader?,
     localMode: Boolean,
     memos: List<Memo>,
-    pinnedKeys: Set<String>,
     generalSetting: GeneralUserSetting,
     editorSetting: EditorUserSetting,
     tagsSetting: TagsSetting,
@@ -1510,9 +2118,20 @@ private fun MemoListScreen(
     sseConnected: Boolean,
     pollingFallback: Boolean,
     autoInsertAttachmentMd: Boolean,
+    autoCacheAllNotes: Boolean,
+    autoSaveDrafts: Boolean,
+    cachedNoteCount: Int,
+    pendingEditCount: Int,
+    conflictCount: Int,
+    cacheBytes: Long,
+    hasSavedDraft: Boolean,
     onToggleSse: (Boolean) -> Unit,
     onTogglePolling: (Boolean) -> Unit,
     onToggleAutoInsertMd: (Boolean) -> Unit,
+    onToggleAutoCacheAllNotes: (Boolean) -> Unit,
+    onToggleAutoSaveDrafts: (Boolean) -> Unit,
+    onClearUnmodifiedCache: () -> Unit,
+    onDiscardSavedDraft: () -> Unit,
     onUserUpdated: (User) -> Unit,
     onGeneralSettingUpdated: (GeneralUserSetting) -> Unit,
     onEditorSettingUpdated: (EditorUserSetting) -> Unit,
@@ -1558,7 +2177,7 @@ private fun MemoListScreen(
     val focusManager = LocalFocusManager.current
     val searchScope = rememberCoroutineScope()
 
-    val filteredMemos = remember(memos, searchQuery, onlineSearchResults, selectedDate, createdAtByMemo, pinnedKeys) {
+    val filteredMemos = remember(memos, searchQuery, onlineSearchResults, selectedDate, createdAtByMemo) {
         val query = searchQuery.trim()
         val candidates = (memos + onlineSearchResults.orEmpty()).distinctBy {
             if (it.offlineOnly && it.name.startsWith("memos/")) it.name else it.offlineId ?: it.name
@@ -1573,7 +2192,7 @@ private fun MemoListScreen(
             }
             val matchesDate = selectedDate == null || memoCreationDate(memo, createdAtByMemo) == selectedDate
             matchesText && matchesDate
-        }.sortedByDescending { it.pinned || memoKey(it) in pinnedKeys }
+        }.sortedByDescending { it.pinned }
     }
 
     val datesWithMemos = remember(memos, createdAtByMemo) {
@@ -1632,6 +2251,13 @@ private fun MemoListScreen(
                         sseConnected = sseConnected,
                         pollingFallback = pollingFallback,
                         autoInsertAttachmentMd = autoInsertAttachmentMd,
+                        autoCacheAllNotes = autoCacheAllNotes,
+                        autoSaveDrafts = autoSaveDrafts,
+                        cachedNoteCount = cachedNoteCount,
+                        pendingEditCount = pendingEditCount,
+                        conflictCount = conflictCount,
+                        cacheBytes = cacheBytes,
+                        hasSavedDraft = hasSavedDraft,
                         onTheme = onTheme,
                         onUserUpdated = onUserUpdated,
                         onGeneralSettingUpdated = onGeneralSettingUpdated,
@@ -1646,6 +2272,10 @@ private fun MemoListScreen(
                         onToggleSse = onToggleSse,
                         onTogglePolling = onTogglePolling,
                         onToggleAutoInsertMd = onToggleAutoInsertMd,
+                        onToggleAutoCacheAllNotes = onToggleAutoCacheAllNotes,
+                        onToggleAutoSaveDrafts = onToggleAutoSaveDrafts,
+                        onClearUnmodifiedCache = onClearUnmodifiedCache,
+                        onDiscardSavedDraft = onDiscardSavedDraft,
                         onStartLinkSso = onStartLinkSso,
                         onSignOut = onSignOut,
                         drawerClosed = drawerState.isClosed,
@@ -1741,7 +2371,7 @@ private fun MemoListScreen(
                 Spacer(Modifier.height(10.dp))
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(0.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
                     items(filteredMemos, key = { if (it.offlineOnly) "offline:${it.offlineId ?: it.name}" else "server:${it.name}" }) { memo ->
-                        val isPinned = memo.pinned || memoKey(memo) in pinnedKeys
+                        val isPinned = memo.pinned
                         val dismissState = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
                             if (value == SwipeToDismissBoxValue.EndToStart) deleteTarget = memo
                             else if (value == SwipeToDismissBoxValue.StartToEnd) onTogglePin(memo)
@@ -1832,7 +2462,7 @@ private fun MemoListScreen(
     }
 
     memoMenuTarget?.let { target ->
-        val isPinned = target.pinned || memoKey(target) in pinnedKeys
+        val isPinned = target.pinned
         GlassDialog(onDismissRequest = { memoMenuTarget = null }) {
             Text(target.snippet.ifBlank { target.content }.take(60), color = G.fg, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(8.dp))
@@ -1923,6 +2553,13 @@ private fun CalendarTagSidebar(
     sseConnected: Boolean,
     pollingFallback: Boolean,
     autoInsertAttachmentMd: Boolean,
+    autoCacheAllNotes: Boolean,
+    autoSaveDrafts: Boolean,
+    cachedNoteCount: Int,
+    pendingEditCount: Int,
+    conflictCount: Int,
+    cacheBytes: Long,
+    hasSavedDraft: Boolean,
     onTheme: (Palette) -> Unit,
     onUserUpdated: (User) -> Unit,
     onGeneralSettingUpdated: (GeneralUserSetting) -> Unit,
@@ -1937,6 +2574,10 @@ private fun CalendarTagSidebar(
     onToggleSse: (Boolean) -> Unit,
     onTogglePolling: (Boolean) -> Unit,
     onToggleAutoInsertMd: (Boolean) -> Unit,
+    onToggleAutoCacheAllNotes: (Boolean) -> Unit,
+    onToggleAutoSaveDrafts: (Boolean) -> Unit,
+    onClearUnmodifiedCache: () -> Unit,
+    onDiscardSavedDraft: () -> Unit,
     onStartLinkSso: (IdentityProvider, PendingOAuthState) -> Unit,
     onSignOut: (String?) -> Unit,
     drawerClosed: Boolean,
@@ -1978,6 +2619,13 @@ private fun CalendarTagSidebar(
                 sseConnected = sseConnected,
                 pollingFallback = pollingFallback,
                 autoInsertAttachmentMd = autoInsertAttachmentMd,
+                autoCacheAllNotes = autoCacheAllNotes,
+                autoSaveDrafts = autoSaveDrafts,
+                cachedNoteCount = cachedNoteCount,
+                pendingEditCount = pendingEditCount,
+                conflictCount = conflictCount,
+                cacheBytes = cacheBytes,
+                hasSavedDraft = hasSavedDraft,
                 onBack = { settingsOpen = false },
                 onTheme = onTheme,
                 onUserUpdated = onUserUpdated,
@@ -1995,6 +2643,10 @@ private fun CalendarTagSidebar(
                 onToggleSse = onToggleSse,
                 onTogglePolling = onTogglePolling,
                 onToggleAutoInsertMd = onToggleAutoInsertMd,
+                onToggleAutoCacheAllNotes = onToggleAutoCacheAllNotes,
+                onToggleAutoSaveDrafts = onToggleAutoSaveDrafts,
+                onClearUnmodifiedCache = onClearUnmodifiedCache,
+                onDiscardSavedDraft = onDiscardSavedDraft,
                 onStartLinkSso = onStartLinkSso,
                 onSignOut = onSignOut
             )
@@ -2260,11 +2912,14 @@ private fun MemoEditorScreen(
     attachments: List<Attachment>,
     comments: CommentsUi,
     media: MediaLoader,
+    mediaCacheDir: File,
+    isOfflineMedia: Boolean,
     transfer: Transfer?,
     onInsertAttachmentMarkdown: (Attachment) -> Unit,
     onUpload: (List<UploadItem>) -> Unit,
     onRenameAttachment: (Attachment, String) -> Unit,
     onDeleteAttachments: (List<Attachment>) -> Unit,
+    onDownloadAttachments: (List<Attachment>) -> Unit,
     onBack: () -> Unit,
     onSave: () -> Unit
 ) {
@@ -2286,7 +2941,7 @@ private fun MemoEditorScreen(
     val context = LocalContext.current
     var viewerIndex by remember { mutableStateOf<Int?>(null) }
     val playable = attachments
-    val isRemoteMemo = !memo.offlineOnly && memo.name.startsWith("memos/") && api != null
+    val isRemoteMemo = !memo.offlineOnly && memo.name.startsWith("memos/") && api != null && !isOfflineMedia
 
     val openExternally: (Attachment) -> Unit = { attachment ->
         coroutineScope.launch {
@@ -2328,9 +2983,14 @@ private fun MemoEditorScreen(
         }
     }
 
-    val imageFetcher: (suspend (String) -> android.graphics.Bitmap?)? = remember(api) {
-        if (api == null) null
-        else { url -> api.fetchImageBitmapUrl(url, File(context.cacheDir, "attachments")) }
+    val imageFetcher: (suspend (String) -> android.graphics.Bitmap?) = remember(api, baseUrl, isOfflineMedia) {
+        { url ->
+            if (!isOfflineMedia && api != null) {
+                api.fetchImageBitmapUrl(url, mediaCacheDir)?.also { trimMediaCache(mediaCacheDir) }
+            } else {
+                loadOfflineCachedBitmap(url, baseUrl, mediaCacheDir)
+            }
+        }
     }
 
     Column(
@@ -2397,6 +3057,7 @@ private fun MemoEditorScreen(
             onClick = onAttachmentClick,
             onRename = onRenameAttachment,
             onDelete = onDeleteAttachments,
+            onDownload = onDownloadAttachments,
             onInsertMarkdown = if (editing) onInsertAttachmentMarkdown else null
         )
         transfer?.let { TransferBar(it, Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) }

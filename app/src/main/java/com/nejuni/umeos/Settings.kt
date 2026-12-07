@@ -162,6 +162,13 @@ internal fun SettingsContent(
     sseConnected: Boolean,
     pollingFallback: Boolean,
     autoInsertAttachmentMd: Boolean,
+    autoCacheAllNotes: Boolean = false,
+    autoSaveDrafts: Boolean = true,
+    cachedNoteCount: Int = 0,
+    pendingEditCount: Int = 0,
+    conflictCount: Int = 0,
+    cacheBytes: Long = 0L,
+    hasSavedDraft: Boolean = false,
     onBack: () -> Unit,
     onTheme: (Palette) -> Unit,
     onUserUpdated: (User) -> Unit,
@@ -179,6 +186,10 @@ internal fun SettingsContent(
     onToggleSse: (Boolean) -> Unit,
     onTogglePolling: (Boolean) -> Unit,
     onToggleAutoInsertMd: (Boolean) -> Unit,
+    onToggleAutoCacheAllNotes: (Boolean) -> Unit = {},
+    onToggleAutoSaveDrafts: (Boolean) -> Unit = {},
+    onClearUnmodifiedCache: () -> Unit = {},
+    onDiscardSavedDraft: () -> Unit = {},
     onStartLinkSso: (IdentityProvider, PendingOAuthState) -> Unit,
     onSignOut: (revokePatName: String?) -> Unit
 ) {
@@ -853,7 +864,59 @@ internal fun SettingsContent(
         }
     }
 
-    // 13. Live Updates (SSE & Polling)
+    // 13. Local Cache & Drafts
+    SettingsPill(
+        icon = Icons.Filled.DataUsage,
+        title = "Local cache & drafts",
+        subtitle = "$cachedNoteCount cached · ${formatAttachmentSize(cacheBytes)}",
+        expanded = openSection == "cache",
+        onClick = { toggle("cache") }
+    )
+    if (openSection == "cache") {
+        Column(Modifier.fillMaxWidth().glass(Glass.small).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                "Cached notes: $cachedNoteCount · Pending offline edits: $pendingEditCount" +
+                    if (conflictCount > 0) " · Conflicts: $conflictCount" else "",
+                color = G.fg,
+                fontSize = 12.sp
+            )
+            Text(
+                "Media & note cache size: ${formatAttachmentSize(cacheBytes)} (opened media stays cached up to 150 MB)",
+                color = G.gray,
+                fontSize = 11.sp
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Auto-cache browsed notes", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = autoCacheAllNotes,
+                    onCheckedChange = onToggleAutoCacheAllNotes,
+                    colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow)
+                )
+            }
+            Text(
+                if (autoCacheAllNotes) "Caches all loaded feed/search notes plus opened notes."
+                else "Only notes you open are saved to the offline cache.",
+                color = G.gray,
+                fontSize = 10.sp
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Auto-save unsaved drafts", color = G.fg, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = autoSaveDrafts,
+                    onCheckedChange = onToggleAutoSaveDrafts,
+                    colors = SwitchDefaults.colors(checkedThumbColor = G.onAccent, checkedTrackColor = G.yellow)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                GlassPillButton("Clear unmodified cache", onClearUnmodifiedCache, color = G.aqua, height = 34.dp)
+                if (hasSavedDraft) {
+                    GlassPillButton("Discard draft", onDiscardSavedDraft, color = G.red, height = 34.dp)
+                }
+            }
+        }
+    }
+
+    // 14. Live Updates (SSE & Polling)
     SettingsPill(
         icon = Icons.Filled.CloudSync,
         title = "Live updates",

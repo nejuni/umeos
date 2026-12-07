@@ -226,7 +226,10 @@ data class Memo(
     val updateTime: String = "",
     @Transient val offlineId: String? = null,
     @Transient val offlineOnly: Boolean = false,
-    @Transient val neverSync: Boolean = false
+    @Transient val neverSync: Boolean = false,
+    @Transient val fromCache: Boolean = false,
+    @Transient val hasConflict: Boolean = false,
+    @Transient val conflictServerContent: String? = null
 )
 
 @Serializable

@@ -41,13 +41,17 @@ umeos supports three sign-in methods:
 
 Your server address and credentials are stored in Android encrypted storage (`EncryptedSharedPreferences`). When your access token expires in password/SSO mode, umeos tries to refresh it automatically; if your session is rejected with a 401 error, the app signs you out cleanly and asks you to log in again.
 
-#### 3. Online Sync and the 9 KiB Rule
+#### 3. Online Sync, Opened-Note Cache, and the 9 KiB Rule
 
 When connected to a server:
 
 - Notes smaller than 9 KiB are saved directly to Memos.
-- If your server is temporarily unreachable, small notes are saved in a private queue on your phone and uploaded the next time you tap **Refresh**.
-- Notes that are **9 KiB or larger** stay on your phone as local-only notes and are never uploaded to the server, so make sure to back them up yourself using the offline export feature.
+- Every server note you open is automatically cached on your phone (`cached_memos`), and viewed images/attachments for opened notes stay saved in persistent app storage (`cached_media`, up to 150 MB). You can also turn on **Auto-cache browsed notes** in Settings to cache every note loaded in your feed and search results.
+- If your server goes offline, you can still open, search, and edit those cached notes on your phone. When the server comes back online and you reconnect or tap **Refresh**, offline edits sync back to the exact same server note ID.
+- **Sync conflict protection:** Before uploading an offline edit to an existing cached note, umeos checks if the note was changed on the server while you were away. If both versions changed, the app pauses and lets you choose **Keep my offline edit**, **Keep server version**, or **Keep both (save mine as new note)**.
+- **Temporary offline pins:** Pinning a cached server note while offline works locally for that session, and clears automatically as soon as the server comes back online so server pin state always wins without sync clashes.
+- **Auto-save draft recovery:** Unsaved editor text is saved automatically as a draft (`editor_draft.json`) so accidental back taps or Android killing the app will not lose your typing.
+- Notes that are **9 KiB or larger** stay on your phone as local-only notes and are never uploaded to the server, so back them up with the offline export option.
 
 #### 4. What Works Only with a Memos Server
 
@@ -74,8 +78,8 @@ If you do not have a Memos server, or just want a private notebook on your phone
 
 #### 1. How Local Storage Works
 
-- All notes are saved directly in app-private storage (`pending_memos` and `pinned_notes`) on your phone.
-- Nothing is sent over the network.
+- All local-only notes are saved directly in app-private storage (`pending_memos`) on your phone, while server notes you have opened or cached live in `cached_memos` and `cached_media`.
+- Nothing is sent over the network while offline.
 - Uninstalling the app or clearing app storage deletes local notes, so use the export option regularly to save backups.
 
 #### 2. What Works Offline
@@ -121,7 +125,7 @@ If you do not have a Memos server, or just want a private notebook on your phone
 - **Math and code:** Inline math (`$...$`), block math (`$$...$$`), and fenced code blocks render cleanly, with shell syntax highlighting and a one-tap copy button on code blocks.
 - **Interactive checklists:** Tapping a task checkbox in Preview toggles `- [ ]` and `- [x]` directly and saves the updated note.
 - **Tappable tags and mentions:** Tapping a `#tag` or `@username` inside a note filters the list to matching notes.
-- **Inline images and link previews:** Images written in Markdown (`![](file/attachments/...)` or `https://...`) display directly inside Preview. Below the note, any detected URLs show website title/description preview cards fetched through the server.
+- **Inline images and link previews:** Single images written in Markdown (`![](file/attachments/...)` or `https://...`) scale cleanly to their natural proportions without empty side bars, and two or more consecutive images render together in a neat side-by-side grid. Images from opened notes remain viewable offline from `cached_media`. Below the note, any detected URLs show website title/description preview cards fetched through the server.
 - **Keyboard shortcut:** Pressing `Ctrl+S` saves the open note.
 
 ### Note Metadata (Inside the Editor)
@@ -130,7 +134,7 @@ Below the top bar of an open note is a scrollable metadata strip:
 
 - **Visibility:** Choose `PRIVATE`, `PROTECTED` (signed-in users), `PUBLIC`, or `SPACE` (available when a space is selected).
 - **Space:** Move a note into a Space or back to your Personal notes.
-- **Pin:** Pin or unpin the note on the server (or locally when offline).
+- **Pin:** Pin or unpin the note directly on the server when online (or locally while offline in local-only mode / temporary cache).
 - **Location:** Attach latitude, longitude, and a place label to the note.
 - **Links (Relations):** Link the current note to other notes and see backlinks from notes that reference it.
 - **Share:** Generate time-limited or permanent public share links, copy the share URL, or revoke existing share links.
@@ -148,7 +152,7 @@ Below the top bar of an open note is a scrollable metadata strip:
   - **PDF:** Native multi-page PDF page renderer inside the app.
   - **Text and Code files:** Built-in readable text viewer with a copy button.
   - **Other files (archives, spreadsheets, documents):** Downloads with progress and opens Android's share/open-with menu.
-- **Manage attachments:** Long-press an attachment in the strip (or open *All attachments* in Settings) to rename it, delete single or multiple attachments in batch, filter by type (All, Unused, Images, Video, Audio, PDF, Text/Code), or replace an attachment file in place while keeping its link intact.
+- **Manage attachments:** Long-press an attachment in the strip (or open *All attachments* in Settings) to rename it, download a single file, delete single or multiple attachments in batch, or replace an attachment file in place while keeping its link intact. When selecting multiple attachments in the strip, you can tap **Select all** and use **Delete** or **Download** (saves all selected files straight into `Downloads/umeos`). In *All attachments*, you can also filter by type (All, Unused, Images, Video, Audio, PDF, Text/Code).
 
 ### Comments
 
@@ -156,7 +160,7 @@ Open the comments panel from the top bar of any saved server note to read replie
 
 ### Search, Filters, and Saved Views
 
-- **Quick search:** Tap the search button on the bottom bar to search memo text or `#tags`. When online, search queries the server using CEL filters and merges with any local pending notes.
+- **Quick search:** Tap the search button on the bottom bar to search memo text or `#tags`. When online, search queries the server using CEL filters and merges with local/cached notes; deleting, editing, pinning, unpinning, or archiving a note updates active search results immediately.
 - **Filter builder:** Build structured server filters for pinned notes, visibility, links, code, task lists, incomplete tasks, images, attachments, locations, or custom CEL expressions. You can also save any filter as a **Saved View**.
 - **Sidebar navigation:** Tap the **umeos** header to open the sidebar drawer:
   - Switch between **Active** and **Archived** notes.
@@ -181,6 +185,7 @@ Inside the sidebar drawer, tap **Settings** to manage everything in one place:
 - **Webhooks:** Create, edit, reveal signing secrets, and delete user webhooks.
 - **All attachments:** Browse all server attachments across memos (including unlinked/unused files), preview them, jump to their parent memo, rename, replace, or delete them.
 - **Import, export, and shares:** Upload a Memos export `.zip` archive (with dry-run validation and `SKIP`, `REPLACE`, or `DUPLICATE` conflict policies), export local offline notes to `.zip`, or paste a share token/URL to view a shared memo.
+- **Local cache and drafts:** View cached note count, pending offline edit count, conflict count, and total cache size; toggle **Auto-cache browsed notes** (off caches only opened notes, on caches all browsed notes); toggle **Auto-save unsaved drafts**; discard any saved draft; or tap **Clear unmodified cache** to remove cached notes and media without touching pending offline edits.
 - **Live updates:** Toggle SSE real-time refresh (`/api/sse`) and 30-second polling fallback.
 - **Server info and Instance admin:** View server version, access mode, public URL, and admin contact. If signed in as an admin, open the **Instance administration** panel to view database/storage stats, configuration-managed resources, edit instance title, registration/password auth rules, week start day, access mode (`Private`/`Public`), default usage limits, SMTP email settings and test email, SSO identity providers, and manage users (create, promote/demote role, archive/restore, delete, or export any user's memos as a `.zip` archive).
 - **Appearance and layout:** Pick a Gruvbox color theme, drag and drop to reorder or hide editor toolbar buttons, and adjust glass panel opacity.

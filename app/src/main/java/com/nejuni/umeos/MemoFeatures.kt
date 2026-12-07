@@ -157,14 +157,27 @@ internal fun MemoListRow(
             }
 
             val status = when {
+                memo.hasConflict -> "Sync conflict · tap to resolve"
                 memo.neverSync -> "Local only"
-                memo.offlineOnly -> "Saved on this device · waiting to sync"
+                memo.offlineOnly -> "Edited offline · waiting to sync"
+                memo.fromCache -> buildString {
+                    append("Cached offline")
+                    if (memo.visibility.isNotBlank()) append(" · ${memo.visibility}")
+                    if (memo.createTime.isNotBlank()) append(" · ${memo.createTime.take(10)}")
+                }
                 else -> buildString {
                     append(memo.visibility)
                     if (memo.state == "ARCHIVED") append(" · ARCHIVED")
                     if (!memo.space.isNullOrBlank()) append(" · ${memo.space.removePrefix("spaces/")}")
                     if (memo.createTime.isNotBlank()) append(" · ${memo.createTime.take(10)}")
                 }
+            }
+            val statusColor = when {
+                memo.hasConflict -> G.red
+                memo.neverSync -> G.gray
+                memo.offlineOnly -> G.yellow
+                memo.fromCache -> G.aqua
+                else -> G.gray
             }
             Row(
                 Modifier.fillMaxWidth().padding(top = 6.dp),
@@ -173,7 +186,7 @@ internal fun MemoListRow(
             ) {
                 if (isPinned) Icon(Icons.Filled.PushPin, "Pinned", tint = G.yellow, modifier = Modifier.size(13.dp))
                 Icon(visibilityIcon(memo.visibility), null, tint = G.gray, modifier = Modifier.size(12.dp))
-                Text(status, style = MaterialTheme.typography.labelSmall, color = if (memo.offlineOnly) G.yellow else G.gray, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(status, style = MaterialTheme.typography.labelSmall, color = statusColor, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
 
                 memo.property?.let { prop ->
                     if (prop.hasLink) Icon(Icons.Filled.Link, "Has link", tint = G.blue, modifier = Modifier.size(13.dp))

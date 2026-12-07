@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -81,6 +82,12 @@ val LocalTagRules = compositionLocalOf<Map<String, TagMetadata>> { emptyMap() }
 val LocalImageFetcher = compositionLocalOf<(suspend (String) -> Bitmap?)?> { null }
 val LocalImageClickHandler = compositionLocalOf<(String) -> Unit> { {} }
 
+private sealed interface PreviewEntry {
+    val blockIndex: Int
+    data class Single(override val blockIndex: Int, val block: Block) : PreviewEntry
+    data class ImageGroup(override val blockIndex: Int, val images: List<Block.ImageBlock>) : PreviewEntry
+}
+
 /**
  * Rendered note. [onDoubleTap] receives the index of the block under the finger and how far
  * down that block the tap landed (0..1); the index is -1 when the note has no blocks.
@@ -94,16 +101,40 @@ fun MarkdownPreview(
     footer: (@Composable () -> Unit)? = null
 ) {
     val latestDoubleTap by rememberUpdatedState(onDoubleTap)
+    val entries = remember(blocks) {
+        val out = mutableListOf<PreviewEntry>()
+        var i = 0
+        while (i < blocks.size) {
+            val cur = blocks[i]
+            if (cur is Block.ImageBlock) {
+                val start = i
+                val group = mutableListOf<Block.ImageBlock>()
+                while (i < blocks.size && blocks[i] is Block.ImageBlock) {
+                    group += blocks[i] as Block.ImageBlock
+                    i++
+                }
+                if (group.size == 1) out += PreviewEntry.Single(start, group[0])
+                else out += PreviewEntry.ImageGroup(start, group)
+            } else {
+                out += PreviewEntry.Single(i, cur)
+                i++
+            }
+        }
+        out
+    }
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxSize().pointerInput(listState) {
+        modifier = modifier.fillMaxSize().pointerInput(listState, entries) {
             detectTapGestures(onDoubleTap = { pos ->
                 val callback = latestDoubleTap ?: return@detectTapGestures
                 val info = listState.layoutInfo
                 val y = pos.y + info.viewportStartOffset
                 val hit = info.visibleItemsInfo.lastOrNull { it.offset <= y } ?: info.visibleItemsInfo.firstOrNull()
                 if (hit == null) callback(-1, 1f)
-                else callback(hit.index, ((y - hit.offset).toFloat() / hit.size.coerceAtLeast(1)).coerceIn(0f, 1f))
+                else {
+                    val mappedIdx = entries.getOrNull(hit.index)?.blockIndex ?: hit.index
+                    callback(mappedIdx, ((y - hit.offset).toFloat() / hit.size.coerceAtLeast(1)).coerceIn(0f, 1f))
+                }
             })
         },
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
@@ -118,7 +149,12 @@ fun MarkdownPreview(
                 )
             }
         }
-        items(blocks) { b -> BlockView(b) }
+        items(entries) { entry ->
+            when (entry) {
+                is PreviewEntry.Single -> BlockView(entry.block)
+                is PreviewEntry.ImageGroup -> InlineImageGrid(entry.images)
+            }
+        }
         if (footer != null) {
             item { footer() }
         }
@@ -202,6 +238,61 @@ fun BlockView(b: Block) {
 }
 
 @Composable
+private fun InlineImageGrid(images: List<Block.ImageBlock>) {
+    val cols = if (images.size == 2 || images.size == 4) 2 else 3
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        images.chunked(cols).forEach { rowItems ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowItems.forEach { img ->
+                    InlineImageTile(img.alt, img.url, Modifier.weight(1f).aspectRatio(if (cols == 2) 0.85f else 1f))
+                }
+                repeat(cols - rowItems.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineImageTile(alt: String, url: String, modifier: Modifier) {
+    val fetcher = LocalImageFetcher.current
+    val onImageClick = LocalImageClickHandler.current
+    var bitmap by remember(url) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(url) { mutableStateOf(false) }
+
+    LaunchedEffect(url, fetcher) {
+        if (fetcher == null) {
+            failed = true
+            return@LaunchedEffect
+        }
+        failed = false
+        bitmap = fetcher(url)
+        if (bitmap == null) failed = true
+    }
+
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier
+            .clip(shape)
+            .background(G.bg0H.copy(alpha = 0.45f))
+            .border(1.dp, G.fg.copy(alpha = 0.14f), shape)
+            .clickable { onImageClick(url) },
+        contentAlignment = Alignment.Center
+    ) {
+        val bmp = bitmap
+        when {
+            bmp != null -> Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = alt.ifBlank { "Image" },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            failed -> Icon(Icons.Filled.BrokenImage, alt.ifBlank { "Failed" }, tint = G.gray)
+            else -> CircularProgressIndicator(color = G.yellow, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+        }
+    }
+}
+
+@Composable
 private fun InlineImageView(alt: String, url: String) {
     val fetcher = LocalImageFetcher.current
     val onImageClick = LocalImageClickHandler.current
@@ -219,33 +310,46 @@ private fun InlineImageView(alt: String, url: String) {
     }
 
     val shape = RoundedCornerShape(14.dp)
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 120.dp, max = 320.dp)
-            .clip(shape)
-            .background(G.bg0H.copy(alpha = 0.45f))
-            .border(1.dp, G.fg.copy(alpha = 0.12f), shape)
-            .clickable { onImageClick(url) },
-        contentAlignment = Alignment.Center
-    ) {
-        val bmp = bitmap
-        when {
-            bmp != null -> Image(
+    val bmp = bitmap
+    if (bmp != null) {
+        val ratio = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.35f, 3.0f)
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+            Image(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = alt.ifBlank { "Image" },
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)
+                modifier = Modifier
+                    .heightIn(max = 360.dp)
+                    .then(if (ratio >= 1f) Modifier.fillMaxWidth() else Modifier)
+                    .aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 1f)
+                    .clip(shape)
+                    .border(1.dp, G.fg.copy(alpha = 0.14f), shape)
+                    .clickable { onImageClick(url) }
             )
-            failed -> Row(
-                Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(Icons.Filled.BrokenImage, null, tint = G.gray)
-                Text(alt.ifBlank { url }, color = G.fg4, fontSize = 13.sp)
+        }
+    } else {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(96.dp)
+                .clip(shape)
+                .background(G.bg0H.copy(alpha = 0.45f))
+                .border(1.dp, G.fg.copy(alpha = 0.12f), shape)
+                .clickable { onImageClick(url) },
+            contentAlignment = Alignment.Center
+        ) {
+            if (failed) {
+                Row(
+                    Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Filled.BrokenImage, null, tint = G.gray)
+                    Text(alt.ifBlank { url }, color = G.fg4, fontSize = 13.sp)
+                }
+            } else {
+                CircularProgressIndicator(color = G.yellow, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
             }
-            else -> CircularProgressIndicator(color = G.yellow, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
         }
     }
 }
