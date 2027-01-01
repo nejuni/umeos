@@ -181,17 +181,13 @@ internal fun ConnectScreen(
 
             when (mode) {
                 0 -> {
-                    OutlinedTextField(
-                        pat,
-                        onPat,
-                        label = { Text("Personal Access Token") },
-                        placeholder = { Text(if (hasSavedToken) "Using saved token (or paste new)" else "memos_pat_...") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
+                    SecretOutlinedField(
+                        value = pat,
+                        onValueChange = onPat,
+                        label = "Personal Access Token",
+                        placeholder = if (hasSavedToken) "Using saved token (or paste new)" else "memos_pat_...",
                         isError = patInvalidFormat,
-                        shape = Glass.small,
-                        colors = glassFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     if (patInvalidFormat) {
                         Text("PAT should start with memos_pat_ followed by 32–46 characters.", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
@@ -230,15 +226,11 @@ internal fun ConnectScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    OutlinedTextField(
-                        password,
-                        { password = it },
-                        label = { Text("Password") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        shape = Glass.small,
-                        colors = glassFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                    SecretOutlinedField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = "Password",
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     Button(
                         enabled = !busy && !disallowPassword && base.isNotBlank() && username.isNotBlank() && password.isNotBlank(),

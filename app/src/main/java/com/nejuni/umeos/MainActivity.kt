@@ -97,14 +97,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        G.palette = Themes.byId(getSharedPreferences("umeos_ui", MODE_PRIVATE).getString("theme", null))
+        Themes.load(this)
         UiPrefs.load(this)
         handleIncomingIntent(intent)
         setContent {
             val palette = G.palette
             LaunchedEffect(palette) {
                 val transparent = android.graphics.Color.TRANSPARENT
-                val style = if (palette.light) SystemBarStyle.light(transparent, transparent) else SystemBarStyle.dark(transparent)
+                val style = SystemBarStyle.dark(transparent)
                 this@MainActivity.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
             GruvboxTheme {
@@ -1392,7 +1392,7 @@ private fun MemosApp(
                     }
                 )
                 selected != null -> MemoEditorScreen(
-                    memo = selected!!,
+                    memo = selected ?: Memo(),
                     draft = draft,
                     onDraft = { old, next -> draft = Fmt.autoContinue(old, next) ?: next },
                     draftVisibility = draftVisibility,
@@ -1973,8 +1973,7 @@ private fun MemosApp(
                         }
                     },
                     onTheme = { palette ->
-                        G.palette = palette
-                        context.getSharedPreferences("umeos_ui", Context.MODE_PRIVATE).edit().putString("theme", palette.id).apply()
+                        Themes.select(context, palette)
                     },
                     busy = busy,
                     error = error,
@@ -2528,11 +2527,7 @@ private fun MemoListScreen(
                             false
                         })
                         val swiping = dismissState.dismissDirection != SwipeToDismissBoxValue.Settled
-                        val swipeInset by animateDpAsState(
-                            targetValue = if (swiping) 18.dp else 0.dp,
-                            animationSpec = if (G.animTransitions) spring() else snap(),
-                            label = "swipeInset"
-                        )
+                        val swipeInset = if (swiping) 18.dp else 0.dp
                         SwipeToDismissBox(
                             state = dismissState,
                             enableDismissFromStartToEnd = true,
@@ -2588,7 +2583,7 @@ private fun MemoListScreen(
                     if (selectedDate != null) selectedDate = null
                     if (activeCelFilter.isNotBlank()) onApplyCelFilter("", "")
                     searchScope.launch {
-                        if (G.animTransitions) listState.animateScrollToItem(0) else listState.scrollToItem(0)
+                        listState.scrollToItem(0)
                     }
                 },
                 onFilterOrExport = {
@@ -3000,7 +2995,6 @@ private fun CalendarTagSidebar(
             }
             Row(
                 Modifier.padding(top = 6.dp)
-                    .liquidPressScale(target = 0.95f)
                     .clip(Glass.pill)
                     .background(G.pillBg(G.fg4, active = false))
                     .border(0.85.dp, G.pillBorder(G.fg4, active = false), Glass.pill)
@@ -3088,7 +3082,6 @@ private fun EditorTopBar(
         Spacer(Modifier.width(8.dp))
         Box(
             Modifier.height(42.dp)
-                .liquidPressScale(enabled = canSave, target = 0.94f)
                 .glass(Glass.pill, tint = G.bg2, strength = 1f)
                 .clickable(enabled = canSave, onClick = onSave)
                 .padding(horizontal = 18.dp),

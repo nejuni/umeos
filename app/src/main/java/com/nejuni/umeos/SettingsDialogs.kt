@@ -866,7 +866,7 @@ internal fun InstanceAdminDialog(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(smtpUser, { smtpUser = it }, label = { Text("SMTP user") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
-                OutlinedTextField(smtpPass, { smtpPass = it }, label = { Text(if (em.smtpPasswordSet) "New password" else "Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
+                SecretOutlinedField(smtpPass, { smtpPass = it }, label = if (em.smtpPasswordSet) "New password" else "Password", modifier = Modifier.weight(1f))
             }
             OutlinedTextField(fromEmail, { fromEmail = it }, label = { Text("From email") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
             GlassPillButton("Save SMTP settings", {
@@ -925,7 +925,7 @@ internal fun InstanceAdminDialog(
             Text("Users (${users.size})", color = G.yellow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(newUsername, { newUsername = it }, label = { Text("New user") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
-                OutlinedTextField(newPassword, { newPassword = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.weight(1f))
+                SecretOutlinedField(newPassword, { newPassword = it }, label = "Password", modifier = Modifier.weight(1f))
             }
             GlassPillButton("Create user", {
                 scope.launch {

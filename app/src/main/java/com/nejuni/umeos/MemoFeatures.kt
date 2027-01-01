@@ -103,48 +103,21 @@ internal fun MemoListRow(
                 Text("↳ Comment on ${memo.parent}", color = G.purple, fontSize = 11.sp, modifier = Modifier.padding(bottom = 2.dp))
             }
             if (blurred) {
-                val redactedShape = RoundedCornerShape(14.dp)
-                val coverBg = if (G.palette.isPureLiquid) {
-                    if (G.palette.light) Color.Black.copy(alpha = 0.04f) else Color(0xFF1C1C1E).copy(alpha = 0.85f)
-                } else {
-                    G.bg1.copy(alpha = 0.72f)
-                }
+                val redactedShape = RoundedCornerShape(12.dp)
                 val revealText = G.pillText(G.yellow, active = true)
                 Box(
                     Modifier.fillMaxWidth()
                         .padding(vertical = 2.dp)
                         .clip(redactedShape)
-                        .background(coverBg)
-                        .border(0.8.dp, G.fg.copy(alpha = 0.12f), redactedShape)
+                        .background(G.bg1)
+                        .border(1.dp, G.line, redactedShape)
                 ) {
-                    if (G.allowBlur) {
-                        Column(
-                            Modifier.fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .blur(8.dp)
-                        ) {
-                            Text(memo.snippet.ifBlank { memo.content }, color = G.fg.copy(alpha = 0.75f), maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            if (memo.attachments.any { it.kind() == AttachmentKind.IMAGE } && media != null) {
-                                val imgs = memo.attachments.filter { it.kind() == AttachmentKind.IMAGE }.take(3)
-                                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    imgs.forEach { img ->
-                                        AttachmentThumbnailBox(img, media, Modifier.size(52.dp))
-                                    }
-                                }
-                            }
-                        }
-                        Box(
-                            Modifier.matchParentSize()
-                                .background(G.bg0H.copy(alpha = if (G.palette.light) 0.45f else 0.36f))
-                        )
-                    } else {
-                        Column(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Box(Modifier.fillMaxWidth(0.82f).height(11.dp).clip(Glass.pill).background(G.fg.copy(alpha = 0.10f)))
-                            Box(Modifier.fillMaxWidth(0.56f).height(11.dp).clip(Glass.pill).background(G.fg.copy(alpha = 0.07f)))
-                        }
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Box(Modifier.fillMaxWidth(0.82f).height(11.dp).clip(Glass.pill).background(G.fg.copy(alpha = 0.10f)))
+                        Box(Modifier.fillMaxWidth(0.56f).height(11.dp).clip(Glass.pill).background(G.fg.copy(alpha = 0.07f)))
                     }
                     Row(
                         Modifier.align(Alignment.Center)

@@ -7,9 +7,6 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,9 +15,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -47,7 +48,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
@@ -58,6 +59,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -67,79 +70,45 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Saves and restores the UI options that live in the Settings panel. */
 object UiPrefs {
     private const val FILE = "umeos_ui"
-    private const val KEY_GLASS = "glass_level"
-    private const val KEY_PILL_STRENGTH = "pill_color_strength"
     private const val KEY_ORDER = "toolbar_order"
     private const val KEY_HIDDEN = "toolbar_hidden"
-    private const val KEY_DISABLE_ALL = "disable_all_anim"
-    private const val KEY_DISABLE_DOCK = "disable_dock_anim"
-    private const val KEY_DISABLE_SWITCH = "disable_switch_anim"
-    private const val KEY_DISABLE_BLUR = "disable_glass_blur"
-    private const val KEY_DISABLE_BOUNCE = "disable_touch_bounce"
     private const val KEY_LOW_RAM = "low_ram_mode"
 
     fun load(context: Context) {
         val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        G.glassLevel = sp.getFloat(KEY_GLASS, G.GLASS_DEFAULT).coerceIn(0f, 2f)
-        G.pillColorStrength = sp.getFloat(KEY_PILL_STRENGTH, G.PILL_STRENGTH_DEFAULT).coerceIn(0.35f, 1.50f)
-        G.disableAllAnimations = sp.getBoolean(KEY_DISABLE_ALL, false)
-        G.disableDockAnimation = sp.getBoolean(KEY_DISABLE_DOCK, false)
-        G.disableSwitchAnimation = sp.getBoolean(KEY_DISABLE_SWITCH, false)
-        G.disableGlassBlur = sp.getBoolean(KEY_DISABLE_BLUR, false)
-        G.disableTouchBounce = sp.getBoolean(KEY_DISABLE_BOUNCE, false)
         G.lowRamMode = sp.getBoolean(KEY_LOW_RAM, false)
         ThumbnailCache.setLowMemory(G.lowRamMode)
         G.toolbarOrder = sp.getString(KEY_ORDER, null)
             ?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
         G.hiddenTools = sp.getString(KEY_HIDDEN, null)
             ?.split(",")?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
-    }
-
-    fun saveGlass(context: Context, level: Float) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putFloat(KEY_GLASS, level).apply()
-    }
-
-    fun savePillStrength(context: Context, strength: Float) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putFloat(KEY_PILL_STRENGTH, strength).apply()
-    }
-
-    fun saveDisableAll(context: Context, v: Boolean) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_DISABLE_ALL, v).apply()
-    }
-
-    fun saveDisableDock(context: Context, v: Boolean) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_DISABLE_DOCK, v).apply()
-    }
-
-    fun saveDisableSwitch(context: Context, v: Boolean) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_DISABLE_SWITCH, v).apply()
-    }
-
-    fun saveDisableBlur(context: Context, v: Boolean) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_DISABLE_BLUR, v).apply()
-    }
-
-    fun saveDisableBounce(context: Context, v: Boolean) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_DISABLE_BOUNCE, v).apply()
     }
 
     fun saveLowRam(context: Context, v: Boolean) {
@@ -160,9 +129,24 @@ object UiPrefs {
     }
 }
 
+private data class SettingHit(val key: String, val title: String, val sub: String, val section: String, val keywords: String)
+
+private val SETTINGS_INDEX = listOf(
+    SettingHit("appearance", "Theme", "9 eye-comfort juni themes", "APPEARANCE", "classic oled reading solarized gruvbox nord amber everforest rose pine amoled black color"),
+    SettingHit("appearance", "Pure AMOLED background", "True #000000 black background", "APPEARANCE", "oled dark black 000000"),
+    SettingHit("appearance", "Accent color", "Highlight color swatches & custom hex", "APPEARANCE", "hex swatch custom highlight"),
+    SettingHit("appearance", "Editor toolbar order", "Reorder or hide editor tools", "APPEARANCE", "toolbar buttons order hide"),
+    SettingHit("cache", "Offline cache & drafts", "Auto-cache notes, auto-save drafts, clear cache", "CACHE & DRAFTS", "offline draft cache clear storage memory"),
+    SettingHit("prefs", "Memos preferences", "Default visibility, markdown mode, EXIF, attachments", "MEMOS", "visibility private protected public markdown exif upload attachment"),
+    SettingHit("sync", "Live sync", "SSE live stream and 30s polling fallback", "SYNC", "sse stream polling refresh realtime"),
+    SettingHit("tags", "Workspace & tags", "Tags, rules, spaces, views, attachments", "WORKSPACE", "tags rules spaces views cloud attachments"),
+    SettingHit("security", "Security & integrations", "PAT tokens, SSO, webhooks, notifications, admin", "SECURITY", "token pat password sso oauth webhook smtp notification admin users"),
+    SettingHit("data", "Data & server", "Export, import, server info, sign out", "DATA", "export import backup zip server info logout sign out"),
+)
+
 /**
- * Full iOS 26/27 Liquid Glass grouped Settings slide-up sheet overlay matching Screenshots #1 and #2.
- * Automatically inherits [G.palette] across Pure Liquid and all 19 other themes.
+ * Minimal Settings overlay using the 9 juni themes, flat surfaces (zero glass/blur/animations),
+ * and a juni-style bottom-right search dock with floating results popup + jump & highlight.
  */
 @Composable
 internal fun SettingsSheet(
@@ -216,120 +200,283 @@ internal fun SettingsSheet(
     onStartLinkSso: (IdentityProvider, PendingOAuthState) -> Unit,
     onSignOut: (revokePatName: String?) -> Unit
 ) {
-    BackHandler { onClose() }
-    val palette = G.palette
-    val canvasBg = if (palette.isPureLiquid) palette.bg0H else palette.bg0
-    val anim = remember { Animatable(if (G.animTransitions) 0f else 1f) }
-    LaunchedEffect(G.animTransitions) {
-        if (!G.animTransitions) anim.snapTo(1f)
-        else anim.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 380f))
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var highlightedKey by remember { mutableStateOf<String?>(null) }
+    val scrollState = rememberScrollState()
+    val sectionOffsets = remember { mutableStateMapOf<String, Int>() }
+    val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
+    val density = LocalDensity.current
+
+    fun closeSearch() {
+        searchOpen = false
+        searchQuery = ""
+        keyboard?.hide()
+    }
+
+    fun jumpToSection(key: String) {
+        closeSearch()
+        highlightedKey = key
+        val offset = sectionOffsets[key] ?: 0
+        val pad = with(density) { 24.dp.roundToPx() }
+        scope.launch {
+            scrollState.scrollTo((offset - pad).coerceAtLeast(0))
+            delay(4500L)
+            if (highlightedKey == key) highlightedKey = null
+        }
+    }
+
+    val hits = remember(searchQuery) {
+        val term = searchQuery.trim().lowercase(Locale.ROOT)
+        if (term.isEmpty()) emptyList()
+        else {
+            val words = term.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            SETTINGS_INDEX.filter { h ->
+                val hay = "${h.title} ${h.sub} ${h.section} ${h.keywords}".lowercase(Locale.ROOT)
+                words.all { hay.contains(it) }
+            }
+        }
+    }
+
+    BackHandler {
+        if (searchOpen) closeSearch() else onClose()
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f * anim.value))
+            .background(G.bg0)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    translationY = (1f - anim.value) * 90f
-                    alpha = anim.value
-                }
-                .background(canvasBg)
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Centered iOS sheet header + circular glass 'X' button (matching Screenshots #1 & #2)
-            Box(
+            // Minimal header matching juni/ctd/clip/mai
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Settings",
-                    color = G.fg,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.Center)
-                )
                 LiquidCircleButton(
-                    icon = Icons.Rounded.Close,
-                    contentDescription = "Close settings",
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
                     onClick = onClose,
-                    size = 36.dp,
-                    iconSize = 19.dp,
-                    modifier = Modifier.align(Alignment.CenterEnd)
+                    size = 42.dp,
+                    iconSize = 22.dp
                 )
+                Spacer(Modifier.width(4.dp))
+                Text("Settings", color = G.fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                SettingsContent(
-                    user = user,
-                    baseUrl = baseUrl,
-                    api = api,
-                    media = media,
-                    localMode = localMode,
-                    offlineMode = offlineMode,
-                    generalSetting = generalSetting,
-                    editorSetting = editorSetting,
-                    tagsSetting = tagsSetting,
-                    tagCounts = tagCounts,
-                    spaces = spaces,
-                    memoViews = memoViews,
-                    unreadNotificationCount = unreadNotificationCount,
-                    sseEnabled = sseEnabled,
-                    sseConnected = sseConnected,
-                    pollingFallback = pollingFallback,
-                    autoInsertAttachmentMd = autoInsertAttachmentMd,
-                    autoCacheAllNotes = autoCacheAllNotes,
-                    autoSaveDrafts = autoSaveDrafts,
-                    cachedNoteCount = cachedNoteCount,
-                    pendingEditCount = pendingEditCount,
-                    conflictCount = conflictCount,
-                    cacheBytes = cacheBytes,
-                    hasSavedDraft = hasSavedDraft,
-                    showInlineBackHeader = false,
-                    initialExpandedSection = initialExpandedSection,
-                    onBack = onClose,
-                    onTheme = onTheme,
-                    onUserUpdated = onUserUpdated,
-                    onGeneralSettingUpdated = onGeneralSettingUpdated,
-                    onEditorSettingUpdated = onEditorSettingUpdated,
-                    onTagsSettingUpdated = onTagsSettingUpdated,
-                    onSpacesUpdated = onSpacesUpdated,
-                    onViewsUpdated = onViewsUpdated,
-                    onApplyView = onApplyView,
-                    onSelectTag = onSelectTag,
-                    onOpenMemoName = onOpenMemoName,
-                    onOpenSharedToken = onOpenSharedToken,
-                    onExportOffline = onExportOffline,
-                    onExportServer = onExportServer,
-                    onRefreshAll = onRefreshAll,
-                    onToggleSse = onToggleSse,
-                    onTogglePolling = onTogglePolling,
-                    onToggleAutoInsertMd = onToggleAutoInsertMd,
-                    onToggleAutoCacheAllNotes = onToggleAutoCacheAllNotes,
-                    onToggleAutoSaveDrafts = onToggleAutoSaveDrafts,
-                    onClearUnmodifiedCache = onClearUnmodifiedCache,
-                    onDiscardSavedDraft = onDiscardSavedDraft,
-                    onStartLinkSso = onStartLinkSso,
-                    onSignOut = onSignOut
-                )
-                Spacer(Modifier.height(24.dp))
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState)
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 76.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SettingsContent(
+                        user = user,
+                        baseUrl = baseUrl,
+                        api = api,
+                        media = media,
+                        localMode = localMode,
+                        offlineMode = offlineMode,
+                        generalSetting = generalSetting,
+                        editorSetting = editorSetting,
+                        tagsSetting = tagsSetting,
+                        tagCounts = tagCounts,
+                        spaces = spaces,
+                        memoViews = memoViews,
+                        unreadNotificationCount = unreadNotificationCount,
+                        sseEnabled = sseEnabled,
+                        sseConnected = sseConnected,
+                        pollingFallback = pollingFallback,
+                        autoInsertAttachmentMd = autoInsertAttachmentMd,
+                        autoCacheAllNotes = autoCacheAllNotes,
+                        autoSaveDrafts = autoSaveDrafts,
+                        cachedNoteCount = cachedNoteCount,
+                        pendingEditCount = pendingEditCount,
+                        conflictCount = conflictCount,
+                        cacheBytes = cacheBytes,
+                        hasSavedDraft = hasSavedDraft,
+                        showInlineBackHeader = false,
+                        initialExpandedSection = initialExpandedSection,
+                        highlightedKey = highlightedKey,
+                        onSectionPosition = { k, y -> sectionOffsets[k] = y },
+                        onBack = onClose,
+                        onTheme = onTheme,
+                        onUserUpdated = onUserUpdated,
+                        onGeneralSettingUpdated = onGeneralSettingUpdated,
+                        onEditorSettingUpdated = onEditorSettingUpdated,
+                        onTagsSettingUpdated = onTagsSettingUpdated,
+                        onSpacesUpdated = onSpacesUpdated,
+                        onViewsUpdated = onViewsUpdated,
+                        onApplyView = onApplyView,
+                        onSelectTag = onSelectTag,
+                        onOpenMemoName = onOpenMemoName,
+                        onOpenSharedToken = onOpenSharedToken,
+                        onExportOffline = onExportOffline,
+                        onExportServer = onExportServer,
+                        onRefreshAll = onRefreshAll,
+                        onToggleSse = onToggleSse,
+                        onTogglePolling = onTogglePolling,
+                        onToggleAutoInsertMd = onToggleAutoInsertMd,
+                        onToggleAutoCacheAllNotes = onToggleAutoCacheAllNotes,
+                        onToggleAutoSaveDrafts = onToggleAutoSaveDrafts,
+                        onClearUnmodifiedCache = onClearUnmodifiedCache,
+                        onDiscardSavedDraft = onDiscardSavedDraft,
+                        onStartLinkSso = onStartLinkSso,
+                        onSignOut = onSignOut
+                    )
+                }
+
+                // juni-style floating search results popup + pill dock
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (searchOpen && searchQuery.isNotBlank()) {
+                        LazyColumn(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                                .heightIn(max = 280.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(G.bg1)
+                                .border(1.dp, G.line, RoundedCornerShape(16.dp))
+                        ) {
+                            if (hits.isEmpty()) {
+                                item {
+                                    Text("No matches", color = G.fg4, fontSize = 14.sp, modifier = Modifier.padding(16.dp))
+                                }
+                            } else {
+                                items(hits, key = { it.section + ":" + it.title }) { hit ->
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clickable { jumpToSection(hit.key) }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = highlightSearchText(hit.title, searchQuery, G.yellow),
+                                                color = G.fg, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = highlightSearchText(hit.sub, searchQuery, G.yellow),
+                                                color = G.fg4, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(hit.section, color = G.fg4, fontSize = 11.sp)
+                                    }
+                                    HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), thickness = 1.dp, color = G.line)
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        if (searchOpen) {
+                            LaunchedEffect(Unit) {
+                                runCatching { focusRequester.requestFocus() }
+                                keyboard?.show()
+                            }
+                            Row(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .background(G.bg1)
+                                    .border(1.dp, G.line, RoundedCornerShape(24.dp))
+                                    .padding(start = 14.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    placeholder = { Text("Search settings\u2026", color = G.fg4, fontSize = 14.sp) },
+                                    singleLine = true,
+                                    colors = glassFieldColors().copy(
+                                        focusedContainerColor = Color.Transparent,
+                                        unfocusedContainerColor = Color.Transparent,
+                                        focusedIndicatorColor = Color.Transparent,
+                                        unfocusedIndicatorColor = Color.Transparent,
+                                    ),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = {
+                                        val first = hits.firstOrNull()
+                                        if (first != null) jumpToSection(first.key) else keyboard?.hide()
+                                    }),
+                                    modifier = Modifier.weight(1f).focusRequester(focusRequester)
+                                )
+                                if (searchQuery.isNotEmpty()) {
+                                    LiquidCircleButton(
+                                        icon = Icons.Rounded.Close,
+                                        contentDescription = "Clear search",
+                                        onClick = { searchQuery = "" },
+                                        size = 38.dp,
+                                        iconSize = 18.dp,
+                                        iconTint = G.fg4
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(G.bg1)
+                                .border(1.dp, G.line, CircleShape)
+                                .clickable {
+                                    if (searchOpen) closeSearch() else searchOpen = true
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Search,
+                                contentDescription = "Search settings",
+                                tint = if (searchOpen) G.yellow else G.fg,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
             }
+        }
+    }
+}
+
+private fun highlightSearchText(text: String, query: String, color: Color) = buildAnnotatedString {
+    append(text)
+    val low = text.lowercase(Locale.ROOT)
+    if (low.length != text.length) return@buildAnnotatedString
+    for (word in query.trim().lowercase(Locale.ROOT).split(Regex("\\s+"))) {
+        if (word.isEmpty()) continue
+        var from = 0
+        while (true) {
+            val i = low.indexOf(word, from)
+            if (i < 0) break
+            addStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold), i, i + word.length)
+            from = i + word.length
         }
     }
 }
@@ -368,6 +515,8 @@ internal fun SettingsContent(
     hasSavedDraft: Boolean = false,
     showInlineBackHeader: Boolean = true,
     initialExpandedSection: String? = null,
+    highlightedKey: String? = null,
+    onSectionPosition: (String, Int) -> Unit = { _, _ -> },
     onBack: () -> Unit,
     onTheme: (Palette) -> Unit,
     onUserUpdated: (User) -> Unit,
@@ -568,16 +717,18 @@ internal fun SettingsContent(
                         OutlinedTextField(disp, { disp = it }, label = { Text("Display name") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(desc, { desc = it }, label = { Text("Bio / description") }, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(newPass, { newPass = it }, label = { Text("New password (optional)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = Glass.small, colors = glassFieldColors(), modifier = Modifier.fillMaxWidth())
+                        SecretOutlinedField(newPass, { newPass = it }, label = "New password (optional)", modifier = Modifier.fillMaxWidth())
                         if (err.isNotBlank()) Text(err, color = G.red, fontSize = 12.sp)
                         if (msg.isNotBlank()) Text(msg, color = G.green, fontSize = 12.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GlassPillButton("Save profile", {
                                 scope.launch {
                                     err = ""; msg = ""
+                                    val a = api ?: return@launch
+                                    val u = user ?: return@launch
                                     runCatching {
-                                        val updated = api!!.updateUser(
-                                            username = user.username,
+                                        val updated = a.updateUser(
+                                            username = u.username,
                                             displayName = disp.trim(),
                                             email = email.trim(),
                                             description = desc.trim(),
@@ -598,205 +749,113 @@ internal fun SettingsContent(
         }
     }
 
-    // ---- Section 1: APPEARANCE (Screenshot #2) ----
-    Column {
+    var showHexDialog by remember { mutableStateOf(false) }
+
+    // ---- Section 1: APPEARANCE (9 juni themes + Pure AMOLED + Accent swatches/Hex) ----
+    Column(
+        Modifier
+            .onGloballyPositioned { onSectionPosition("appearance", it.positionInParent().y.roundToInt()) }
+            .then(if (highlightedKey == "appearance") Modifier.clip(RoundedCornerShape(14.dp)).background(G.yellow.copy(alpha = 0.22f)).padding(4.dp) else Modifier)
+    ) {
         LiquidSectionTitle("Appearance")
         LiquidSettingsCard {
-            LiquidSettingsRow(
-                icon = Icons.Rounded.Palette,
-                iconTint = G.yellow,
-                title = "Theme",
-                trailingText = G.palette.name,
-                expanded = openSection == "theme",
-                onClick = { toggle("theme") },
-                trailingContent = {
-                    Box(
-                        Modifier
-                            .size(12.dp)
-                            .clip(CircleShape)
-                            .background(G.yellow)
-                            .border(1.dp, G.fg.copy(alpha = 0.45f), CircleShape)
-                    )
-                }
-            )
-            if (openSection == "theme") {
-                LiquidSettingsDivider(indented = true)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Themes.all.forEach { theme ->
-                        val active = theme.id == G.palette.id
-                        val accent = if (active) G.yellow else G.fg4
-                        Row(
-                            Modifier
-                                .liquidPressScale(target = 0.94f)
-                                .clip(Glass.pill)
-                                .background(G.pillBg(accent, active = active))
-                                .border(0.9.dp, G.pillBorder(accent, active = active), Glass.pill)
-                                .clickable { onTheme(theme) }
-                                .padding(horizontal = 11.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(11.dp)
-                                    .clip(CircleShape)
-                                    .background(if (theme.isPureLiquid) theme.green else theme.yellow)
-                                    .border(1.dp, theme.bg0.copy(alpha = 0.7f), CircleShape)
-                            )
-                            Text(
-                                theme.name,
-                                color = if (active) G.pillText(G.yellow, active = true) else G.fg,
-                                fontSize = 12.5.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-
-            LiquidSettingsDivider(indented = true)
-
-            val percent = (G.glassLevel * 100f).roundToInt()
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Liquid Glass intensity", color = G.fg, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
-                    Text(
-                        if (percent == (G.GLASS_DEFAULT * 100f).roundToInt()) "$percent% · Default" else "$percent%",
-                        color = G.yellow,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                LiquidSlider(
-                    value = G.glassLevel,
-                    onValueChange = { G.glassLevel = it },
-                    onValueChangeFinished = { UiPrefs.saveGlass(context, G.glassLevel) },
-                    valueRange = 0f..2f
+            Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                Text("Theme", color = G.fg, fontSize = 15.sp)
+                Text(
+                    "Colors for the whole app \u2014 tap a preview to apply",
+                    color = G.fg4,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
                 )
-                if (percent != (G.GLASS_DEFAULT * 100f).roundToInt()) {
-                    Text(
-                        "Reset to ${(G.GLASS_DEFAULT * 100f).roundToInt()}%",
-                        color = G.yellow,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable {
-                            G.glassLevel = G.GLASS_DEFAULT
-                            UiPrefs.saveGlass(context, G.GLASS_DEFAULT)
-                        }
-                    )
-                }
-            }
-
-            LiquidSettingsDivider(indented = true)
-
-            val pillPct = (G.pillColorStrength * 100f).roundToInt()
-            var previewSwitchOn by remember { mutableStateOf(true) }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Pill & accent color strength", color = G.fg, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
-                    Text(
-                        if (pillPct == (G.PILL_STRENGTH_DEFAULT * 100f).roundToInt()) "$pillPct% · Default" else "$pillPct%",
-                        color = G.pillText(G.yellow, active = true),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                LiquidSlider(
-                    value = G.pillColorStrength,
-                    onValueChange = { G.pillColorStrength = it },
-                    onValueChangeFinished = { UiPrefs.savePillStrength(context, G.pillColorStrength) },
-                    valueRange = 0.35f..1.50f
-                )
-                if (pillPct != (G.PILL_STRENGTH_DEFAULT * 100f).roundToInt()) {
-                    Text(
-                        "Reset to ${(G.PILL_STRENGTH_DEFAULT * 100f).roundToInt()}%",
-                        color = G.yellow,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable {
-                            G.pillColorStrength = G.PILL_STRENGTH_DEFAULT
-                            UiPrefs.savePillStrength(context, G.PILL_STRENGTH_DEFAULT)
-                        }
-                    )
-                }
-
-                // Live preview card reacting instantaneously to Theme, Glass Intensity, Pill Strength, & Animation toggles
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(G.bg0.copy(alpha = 0.65f))
-                        .border(0.75.dp, G.fg.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Live UI preview", color = G.fg4, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        LiquidSwitch(
-                            checked = previewSwitchOn,
-                            onCheckedChange = { previewSwitchOn = it }
-                        )
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Pinned" to G.yellow, "#work" to G.aqua, "Public" to G.green).forEach { (label, col) ->
-                            Box(
-                                Modifier
-                                    .clip(Glass.pill)
-                                    .background(G.pillBg(col, active = true))
-                                    .border(0.85.dp, G.pillBorder(col, active = true), Glass.pill)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                Themes.all.chunked(3).forEachIndexed { rowIdx, chunk ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = if (rowIdx > 0) 6.dp else 0.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        chunk.forEach { t ->
+                            val sel = t.id == G.themeBaseId
+                            Column(
+                                Modifier.weight(1f).clickable { onTheme(t) },
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text(label, color = G.pillText(col, active = true), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(62.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(t.bg0)
+                                        .border(2.dp, if (sel) t.yellow else t.line, RoundedCornerShape(10.dp)),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text("Theme", color = t.fg, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(6.dp))
+                                    Box(Modifier.width(28.dp).height(4.dp).clip(RoundedCornerShape(3.dp)).background(t.yellow))
+                                }
+                                Text(
+                                    t.name,
+                                    color = if (sel) G.yellow else G.fg4,
+                                    fontSize = 10.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                                )
                             }
                         }
+                    }
+                }
+            }
+            LiquidSettingsDivider()
+            LiquidSettingsSwitchRow(
+                title = "Pure AMOLED background",
+                subtitle = "Use true #000000 black background with any theme",
+                checked = G.amoledBg,
+                onCheckedChange = { Themes.setAmoled(context, it) }
+            )
+            LiquidSettingsDivider()
+            Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Accent color", color = G.fg, fontSize = 15.sp)
+                        val lbl = if (G.customAccent == 0) "Theme default"
+                        else String.format(Locale.ROOT, "#%06X", G.customAccent and 0x00FFFFFF)
+                        Text("Highlight color ($lbl)", color = G.fg4, fontSize = 12.sp)
+                    }
+                    Text(
+                        "Hex...",
+                        color = G.fg,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(G.bg2)
+                            .border(1.dp, G.line, RoundedCornerShape(12.dp))
+                            .clickable { showHexDialog = true }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    val baseAcc = Themes.byId(G.themeBaseId).yellow
+                    Themes.ACCENT_SWATCHES.forEach { sw ->
+                        val col = if (sw == 0) baseAcc else Color(sw)
+                        val sel = G.customAccent == sw
                         Box(
                             Modifier
-                                .clip(Glass.pill)
-                                .background(G.pillBg(G.yellow, active = false, enabled = false))
-                                .border(0.85.dp, G.pillBorder(G.yellow, active = false, enabled = false), Glass.pill)
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(col)
+                                .border(if (sel) 2.5.dp else 1.dp, if (sel) G.fg else G.line, CircleShape)
+                                .clickable { Themes.setAccent(context, sw) },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text("Disabled", color = G.pillText(G.yellow, active = false, enabled = false), fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        listOf(Icons.Rounded.PushPin to G.yellow, Icons.Rounded.DeleteOutline to G.red).forEach { (ic, tint) ->
-                            Box(
-                                Modifier
-                                    .size(30.dp)
-                                    .clip(Glass.pill)
-                                    .background(G.badgeBg(tint))
-                                    .border(0.8.dp, G.pillBorder(tint, active = true), Glass.pill),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(ic, null, tint = G.pillText(tint, active = true), modifier = Modifier.size(15.dp))
-                            }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Row(
-                            Modifier
-                                .clip(Glass.pill)
-                                .background(G.bg0H.copy(alpha = 0.88f))
-                                .background(G.pillBg(G.yellow, active = true))
-                                .border(0.85.dp, G.pillBorder(G.yellow, active = true), Glass.pill)
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(Icons.Rounded.VisibilityOff, null, tint = G.pillText(G.yellow, active = true), modifier = Modifier.size(13.dp))
-                            Text("Tap to reveal", color = G.pillText(G.yellow, active = true), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            if (sw == 0) Text("A", color = Color(0xFF111111), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
-
-            LiquidSettingsDivider(indented = true)
-
+            LiquidSettingsDivider()
             LiquidSettingsRow(
                 icon = Icons.Rounded.Tune,
                 iconTint = G.aqua,
@@ -814,88 +873,45 @@ internal fun SettingsContent(
         }
     }
 
-    // ---- Section 1B: DISABLE ANIMATIONS (Battery & RAM) ----
-    Column {
-        LiquidSectionTitle("Disable animations")
-        LiquidSettingsCard {
-            LiquidSettingsRow(
-                icon = Icons.Rounded.Speed,
-                iconTint = G.orange,
-                title = "Disable animations",
-                subtitle = if (G.disableAllAnimations) "All animations disabled" else "Battery & RAM optimization options",
-                expanded = openSection == "animations",
-                onClick = { toggle("animations") }
+    if (showHexDialog) {
+        var hex by remember { mutableStateOf(String.format(Locale.ROOT, "#%06X", G.customAccent.takeIf { it != 0 }?.and(0xFFFFFF) ?: 0x4FC3F7)) }
+        GlassDialog(onDismissRequest = { showHexDialog = false }, autoKeyboard = true) {
+            Text("Custom accent hex", color = G.fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text("Enter a 6-digit hex color like #FF6B6B", color = G.fg4, fontSize = 13.sp)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = hex,
+                onValueChange = { hex = it },
+                singleLine = true,
+                shape = Glass.small,
+                colors = glassFieldColors(),
+                modifier = Modifier.fillMaxWidth()
             )
-            if (openSection == "animations") {
-                LiquidSettingsDivider(indented = true)
-                LiquidSettingsSwitchRow(
-                    title = "Disable all animations",
-                    subtitle = "Turns off dock springs, toggle droplets, press bounce, and sheet slides",
-                    checked = G.disableAllAnimations,
-                    onCheckedChange = { v ->
-                        G.disableAllAnimations = v
-                        UiPrefs.saveDisableAll(context, v)
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                GlassPillButton("Reset", { showHexDialog = false; Themes.setAccent(context, 0) }, color = G.aqua)
+                Spacer(Modifier.weight(1f))
+                GlassPillButton("Cancel", { showHexDialog = false }, color = G.fg4, tint = G.bg2)
+                GlassPillButton("Apply", {
+                    var s = hex.trim()
+                    if (!s.startsWith("#")) s = "#$s"
+                    val parsed = if (s.length == 7) runCatching { android.graphics.Color.parseColor(s) or 0xFF000000.toInt() }.getOrNull() else null
+                    if (parsed != null) {
+                        showHexDialog = false
+                        Themes.setAccent(context, parsed)
                     }
-                )
-                LiquidSettingsDivider()
-                LiquidSettingsSwitchRow(
-                    title = "Disable bottom dock animation",
-                    subtitle = "Instant pill switch without sliding lens spring",
-                    checked = G.disableAllAnimations || G.disableDockAnimation,
-                    enabled = !G.disableAllAnimations,
-                    onCheckedChange = { v ->
-                        G.disableDockAnimation = v
-                        UiPrefs.saveDisableDock(context, v)
-                    }
-                )
-                LiquidSettingsDivider()
-                LiquidSettingsSwitchRow(
-                    title = "Disable switch droplet animation",
-                    subtitle = "Skips AGSL refraction shader on toggles to save GPU power",
-                    checked = G.disableAllAnimations || G.disableSwitchAnimation,
-                    enabled = !G.disableAllAnimations,
-                    onCheckedChange = { v ->
-                        G.disableSwitchAnimation = v
-                        UiPrefs.saveDisableSwitch(context, v)
-                    }
-                )
-                LiquidSettingsDivider()
-                LiquidSettingsSwitchRow(
-                    title = "Disable touch bounce & micro-drag",
-                    subtitle = "Removes press squeeze and floating button drag physics",
-                    checked = G.disableAllAnimations || G.disableTouchBounce,
-                    enabled = !G.disableAllAnimations,
-                    onCheckedChange = { v ->
-                        G.disableTouchBounce = v
-                        UiPrefs.saveDisableBounce(context, v)
-                    }
-                )
-                LiquidSettingsDivider()
-                LiquidSettingsSwitchRow(
-                    title = "Disable glass blur & backdrop orbs",
-                    subtitle = "Disables window behind-blur, note blur GPU pass, and backdrop glow orbs",
-                    checked = G.disableGlassBlur,
-                    onCheckedChange = { v ->
-                        G.disableGlassBlur = v
-                        UiPrefs.saveDisableBlur(context, v)
-                    }
-                )
-                LiquidSettingsDivider()
-                LiquidSettingsSwitchRow(
-                    title = "Reduce image RAM usage",
-                    subtitle = "Downscales thumbnails and shrinks in-memory bitmap cache from 24 MB to 8 MB",
-                    checked = G.lowRamMode,
-                    onCheckedChange = { v ->
-                        G.lowRamMode = v
-                        UiPrefs.saveLowRam(context, v)
-                    }
-                )
+                }, color = G.yellow)
             }
         }
     }
 
     // ---- Section 2: CACHE & DRAFTS ----
-    Column {
+    Column(
+        Modifier
+            .onGloballyPositioned { onSectionPosition("cache", it.positionInParent().y.roundToInt()) }
+            .then(if (highlightedKey == "cache") Modifier.clip(RoundedCornerShape(14.dp)).background(G.yellow.copy(alpha = 0.22f)).padding(4.dp) else Modifier)
+    ) {
         LiquidSectionTitle(
             text = "Offline cache & drafts",
             trailing = "$cachedNoteCount notes · ${formatAttachmentSize(cacheBytes)}"
@@ -940,7 +956,11 @@ internal fun SettingsContent(
     }
 
     // ---- Section 3: MEMOS PREFERENCES ----
-    Column {
+    Column(
+        Modifier
+            .onGloballyPositioned { onSectionPosition("prefs", it.positionInParent().y.roundToInt()) }
+            .then(if (highlightedKey == "prefs") Modifier.clip(RoundedCornerShape(14.dp)).background(G.yellow.copy(alpha = 0.22f)).padding(4.dp) else Modifier)
+    ) {
         LiquidSectionTitle("Memos preferences", trailing = generalSetting.memoVisibility)
         var prefErr by remember { mutableStateOf("") }
         LiquidSettingsCard {
@@ -953,7 +973,6 @@ internal fun SettingsContent(
                             val accent = if (active) G.yellow else G.fg4
                             Box(
                                 Modifier
-                                    .liquidPressScale(target = 0.94f)
                                     .clip(Glass.pill)
                                     .background(G.pillBg(accent, active = active))
                                     .border(0.9.dp, G.pillBorder(accent, active = active), Glass.pill)
@@ -1016,7 +1035,11 @@ internal fun SettingsContent(
     }
 
     // ---- Section 4: LIVE UPDATES ----
-    Column {
+    Column(
+        Modifier
+            .onGloballyPositioned { onSectionPosition("sync", it.positionInParent().y.roundToInt()) }
+            .then(if (highlightedKey == "sync") Modifier.clip(RoundedCornerShape(14.dp)).background(G.yellow.copy(alpha = 0.22f)).padding(4.dp) else Modifier)
+    ) {
         LiquidSectionTitle(
             text = "Live sync",
             trailing = if (!sseEnabled) "Off" else if (sseConnected) "SSE live" else "Polling"
@@ -1040,7 +1063,11 @@ internal fun SettingsContent(
     }
 
     // ---- Section 5: WORKSPACE & TAGS ----
-    Column {
+    Column(
+        Modifier
+            .onGloballyPositioned { onSectionPosition("tags", it.positionInParent().y.roundToInt()) }
+            .then(if (highlightedKey == "tags") Modifier.clip(RoundedCornerShape(14.dp)).background(G.yellow.copy(alpha = 0.22f)).padding(4.dp) else Modifier)
+    ) {
         LiquidSectionTitle("Workspace & tags")
         LiquidSettingsCard {
             LiquidSettingsRow(
@@ -1174,7 +1201,11 @@ internal fun SettingsContent(
 
     // ---- Section 6: SECURITY, NOTIFICATIONS & WEBHOOKS (online only) ----
     if (online) {
-        Column {
+        Column(
+            Modifier
+                .onGloballyPositioned { onSectionPosition("security", it.positionInParent().y.roundToInt()) }
+                .then(if (highlightedKey == "security") Modifier.clip(RoundedCornerShape(14.dp)).background(G.yellow.copy(alpha = 0.22f)).padding(4.dp) else Modifier)
+        ) {
             LiquidSectionTitle("Security & integrations")
             LiquidSettingsCard {
                 LiquidSettingsRow(
@@ -1448,7 +1479,11 @@ internal fun SettingsContent(
     }
 
     // ---- Section 7: DATA, USAGE & SERVER ----
-    Column {
+    Column(
+        Modifier
+            .onGloballyPositioned { onSectionPosition("data", it.positionInParent().y.roundToInt()) }
+            .then(if (highlightedKey == "data") Modifier.clip(RoundedCornerShape(14.dp)).background(G.yellow.copy(alpha = 0.22f)).padding(4.dp) else Modifier)
+    ) {
         LiquidSectionTitle("Data & server")
         LiquidSettingsCard {
             if (online) {
